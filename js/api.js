@@ -1,5 +1,8 @@
 // 資料存取：有 API_URL 就連 Google Apps Script；沒有就存在本機 (localStorage)。
-import { API_URL } from "./config.js";
+import { API_URL as CONFIG_URL } from "./config.js";
+
+// 網址加 ?test 時用單機模式（試玩不會寫進試算表）
+const API_URL = new URLSearchParams(location.search).has("test") ? "" : CONFIG_URL;
 
 const LOCAL_KEY = "cw_reports_v1";
 const VOTE_KEY = "cw_votes_v1";
