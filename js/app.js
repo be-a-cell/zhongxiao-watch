@@ -1,26 +1,34 @@
-import { APP_TITLE, CATEGORIES, FREQ_OPTIONS, ROLES, LOCAL_CONTACTS, NEAR_ALERT_M, ARCADE_ENTER_M, RESOLVE_VOTES } from "./config.js";
+import { APP_TITLE, CATEGORIES, FREQ_OPTIONS, ROLES, LOCAL_CONTACTS, NEAR_ALERT_M, ARCADE_ENTER_M, CALL_CHANNELS, RESOLVE_METHODS, PERSON_ROLES, CANCEL_HOURS } from "./config.js";
 import { MapRenderer, POI_STYLE, poiShown, drawPoiIcon } from "./render.js";
 import { makeGeo, nearestArcade, polylineDist, pointInPoly, bbox, pointAlong, polyLength } from "./geo.js";
 import { drawSlime, drawBubble, roleIcon } from "./characters.js";
 import * as api from "./api.js";
-import { loadProgress, saveProgress, missionsFor, record, titleFor, POINTS } from "./missions.js";
+import { loadProgress, saveProgress, missionsFor, record, levelOf, LEVELS, POINTS } from "./missions.js";
 
 const $ = (id) => document.getElementById(id);
 const CAT = Object.fromEntries(CATEGORIES.map((c) => [c.id, c]));
 const WALK_SPEED = 5;            // 步行模式 m/s（遊戲用，比真實快）
-const TILT_DEG = 36, PERSP = 700;
+const PERSP = 700;
+const ARCADE_DEG = 36, FP_DEG = 58;
+// 視角：指北 → 手機方向 → 第一人稱
+const VIEWS = [
+  { id: "north", name: "指北" },
+  { id: "heading", name: "方向" },
+  { id: "fp", name: "第一人稱" },
+];
 
 const S = {
-  map: null, geo: null, r: null,
+  map: null, geo: null, r: null, vil: null,
   profile: null, progress: null,
   player: { x: 0, y: 0, moving: false, facing: "down", t: 0 },
   mode: "walk", gpsWatch: null, gpsTarget: null, gpsAcc: 0,
-  cam: { x: 0, y: 0, scale: 2.4, anchorY: 0.5 }, follow: true,
-  tilt: 0, arcade: null, arcadesVisited: new Set(),
+  cam: { x: 0, y: 0, scale: 2.4, anchorY: 0.5, rot: 0 }, follow: true,
+  view: "north", compass: null, compassAt: 0, moveHeading: 0, prevScale: null,
+  tiltDeg: 0, arcade: null, arcadesVisited: new Set(),
   reports: [], filters: { cats: new Set(CATEGORIES.map((c) => c.id)), days: 30, showResolved: true },
   pick: null, picking: false, moveTarget: null, route: null,
   joy: { x: 0, y: 0 }, keys: new Set(),
-  npcs: [], bubble: null, alerted: new Set(), walkAcc: 0,
+  npcs: [], bubble: null, alerted: new Set(), walkAcc: 0, fx: null, pins: [],
 };
 
 // ---------- 啟動 ----------
@@ -30,6 +38,7 @@ async function init() {
   $("modeBadge").textContent = api.isOnline() ? "連線" : "單機";
   const res = await fetch("data/map.json");
   S.map = await res.json();
+  S.geo = makeGeo(S.map);
   try {
     const manual = await (await fetch("data/arcades_manual.json")).json();
     for (const a of manual) S.map.arcades.push({ n: a.n || "騎樓", pts: a.pts || a.latlon.map(([lat, lon]) => toXYArr(lat, lon)), src: "manual" });
@@ -38,8 +47,9 @@ async function init() {
     const extra = await (await fetch("data/pois_manual.json")).json();
     for (const p of extra) { const q = toXYArr(p.lat, p.lon); S.map.pois.push({ n: p.n, k: p.k, x: q[0], y: q[1] }); }
   } catch { /* 沒有手動地標就略過 */ }
-  S.geo = makeGeo(S.map);
+  await loadVillages();
   S.r = new MapRenderer($("map"), S.map);
+  layoutStage();
   for (const a of S.map.arcades) a.bb = a.bb || bbox(a.pts);
 
   // 起點：里界中心附近的道路
@@ -56,14 +66,16 @@ async function init() {
   spawnNpcs();
   updateWho();
   setMode("walk");
-  window.addEventListener("resize", () => S.r.resize());
+  window.addEventListener("resize", layoutStage);
   if (!S.profile) openRolePicker(true);
+  else track("login");
   await refreshReports();
   const h = location.hash.slice(1).split(",");
   if (h.includes("demo") && !api.isOnline()) {
     if (h.includes("detail") && S.reports[0]) openDetail(S.reports[0]);
     if (h.includes("report")) openReportForm();
     if (h.includes("missions")) openMissions();
+    if (h.includes("fp")) setView("fp");
   }
   setInterval(() => { if (api.isOnline()) refreshReports(); }, 60000);
   requestAnimationFrame(loop);
@@ -85,6 +97,56 @@ function snapStart() {
   }
 }
 
+// ---------- 村里、里長、派出所 ----------
+async function loadVillages() {
+  try { S.vil = await (await fetch("data/villages.json")).json(); }
+  catch { S.vil = { grid: null, chiefs: {}, police: [] }; }
+  for (const [v, c] of Object.entries(S.vil.chiefs)) {
+    const p = S.geo.toXY(c.lat, c.lon);
+    const pin = { n: `${v}辦公處`, k: "chief", x: p.x, y: p.y, village: v };
+    // 同一地址（區公所）只放一個圖示
+    const dup = S.map.pois.find((q) => q.k === "chief" && Math.hypot(q.x - p.x, q.y - p.y) < 3);
+    if (dup) { dup.n = "區公所（" + [dup.village, v].join("、") + "辦公處）"; dup.village += "、" + v; continue; }
+    S.map.pois.push(pin);
+  }
+  for (const s of S.vil.police) {
+    const p = S.geo.toXY(s.lat, s.lon);
+    S.map.pois.push({ n: s.n, k: "police", x: p.x, y: p.y, station: s });
+  }
+  // 畫面外也要指出方向：忠孝里辦公處、社后派出所
+  S.pins = S.map.pois.filter((p) => (p.k === "chief" && p.village === "忠孝里") || (p.k === "police" && p.n === "社后派出所"));
+}
+
+// 依位置判斷里別：忠孝里用精確里界，其他里用格網（約 60 公尺）
+function villageAt(x, y) {
+  if (pointInPoly(x, y, S.map.boundary)) return "忠孝里";
+  const g = S.vil?.grid;
+  if (!g) return "";
+  const ll = S.geo.toLatLon(x, y);
+  const fi = (ll.lon - g.lon0) / g.dlon, fj = (ll.lat - g.lat0) / g.dlat;
+  let best = "", bd = Infinity;
+  for (let j = Math.floor(fj) - 2; j <= Math.ceil(fj) + 2; j++) {
+    for (let i = Math.floor(fi) - 2; i <= Math.ceil(fi) + 2; i++) {
+      if (i < 0 || j < 0 || i >= g.nx || j >= g.ny) continue;
+      const n = g.names[g.cells[j * g.nx + i]];
+      if (!n || n === "忠孝里") continue;
+      const d = (i - fi) ** 2 + (j - fj) ** 2;
+      if (d < bd) { bd = d; best = n; }
+    }
+  }
+  return best;
+}
+const reportVillage = (r) => r.village || villageAt(r.x, r.y);
+function nearestPolice(x, y) {
+  let best = null, bd = Infinity;
+  for (const p of S.map.pois) {
+    if (p.k !== "police" || !p.station) continue;
+    const d = Math.hypot(p.x - x, p.y - y);
+    if (d < bd) { bd = d; best = p; }
+  }
+  return best;
+}
+
 // ---------- 回報資料 ----------
 async function refreshReports() {
   try {
@@ -96,19 +158,24 @@ async function refreshReports() {
   }
 }
 
+const lastOf = (r) => new Date(r.lastAt || r.created).getTime();
+// 改善後又有人回報 → 警報
+const isAlarm = (r) => Boolean(r.resolvedAt) && lastOf(r) > new Date(r.resolvedAt).getTime();
+const isResolved = (r) => Boolean(r.resolvedAt) && !isAlarm(r);
+const people = (r) => 1 + (+r.merged || 0) + (+r.metoo || 0);
+
 function visibleReports() {
   const since = Date.now() - S.filters.days * 86400000;
-  return S.reports.filter((r) => S.filters.cats.has(r.cat) && new Date(r.created).getTime() >= since
+  return S.reports.filter((r) => S.filters.cats.has(r.cat) && lastOf(r) >= since
     && (S.filters.showResolved || !isResolved(r)));
 }
-const isResolved = (r) => (+r.resolved || 0) >= RESOLVE_VOTES;
 
 function buildLegend() {
   const el = $("legend");
   el.innerHTML = "";
   const since = Date.now() - S.filters.days * 86400000;
   for (const c of CATEGORIES) {
-    const n = S.reports.filter((r) => r.cat === c.id && new Date(r.created).getTime() >= since).length;
+    const n = S.reports.filter((r) => r.cat === c.id && lastOf(r) >= since).length;
     const b = document.createElement("button");
     b.className = "chip" + (S.filters.cats.has(c.id) ? "" : " off");
     b.innerHTML = `<span class="dot" style="background:${c.color}"></span>${c.name}<span class="n">${n}</span>`;
@@ -147,19 +214,77 @@ function startGps() {
   }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 15000 });
 }
 
+// ---------- 視角：指北 / 手機方向 / 第一人稱 ----------
+function setView(id) {
+  const was = S.view;
+  S.view = id;
+  if (id === "fp" && was !== "fp") { S.prevScale = S.cam.scale; setScale(Math.max(S.cam.scale, 5)); S.follow = true; }
+  if (id !== "fp" && was === "fp" && S.prevScale) { setScale(S.prevScale); S.prevScale = null; }
+  if (id !== "north") enableCompass();
+  const v = VIEWS.find((x) => x.id === id);
+  $("viewLabel").textContent = v.name;
+  $("btnView").classList.toggle("on", id !== "north");
+  document.body.classList.toggle("fp", id === "fp");
+  layoutStage();
+}
+
+// 第一人稱時把畫布往上、左右延伸，遠處街道才會填滿畫面
+function layoutStage() {
+  const W = innerWidth, H = innerHeight;
+  S.box = S.view === "fp" ? { l: -0.5 * W, t: -1.0 * H, w: 2 * W, h: 2 * H } : { l: 0, t: 0, w: W, h: H };
+  const st = $("stage");
+  Object.assign(st.style, { left: S.box.l + "px", top: S.box.t + "px", width: S.box.w + "px", height: S.box.h + "px" });
+  S.r.dpr = Math.min(window.devicePixelRatio || 1, S.view === "fp" ? 1.25 : 2);
+  S.r.resize();
+}
+
+let compassOn = false;
+function enableCompass() {
+  if (compassOn) return;
+  const onOri = (e) => {
+    let h = null;
+    if (typeof e.webkitCompassHeading === "number") h = e.webkitCompassHeading;            // iOS
+    else if (e.absolute && typeof e.alpha === "number") h = 360 - e.alpha;                 // Android
+    if (h == null) return;
+    const so = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+    S.compass = (((h + so) % 360) * Math.PI) / 180;
+    S.compassAt = performance.now();
+  };
+  const listen = () => {
+    compassOn = true;
+    if ("ondeviceorientationabsolute" in window) addEventListener("deviceorientationabsolute", onOri);
+    else addEventListener("deviceorientation", onOri);
+    setTimeout(() => { if (!S.compassAt && S.view !== "north") toast("沒有方向感測，改用行進方向"); }, 2000);
+  };
+  const D = window.DeviceOrientationEvent;
+  if (D && typeof D.requestPermission === "function") {
+    D.requestPermission().then((r) => (r === "granted" ? listen() : toast("未允許方向感測，改用行進方向"))).catch(listen);
+  } else listen();
+}
+
+const wrapAng = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
 // ---------- 輸入 ----------
+// 角色在螢幕上的高度（0..1）：平面 0.5、騎樓 0.62、第一人稱 0.8
+function screenAnchor() {
+  const d = S.tiltDeg;
+  return 0.5 + 0.12 * Math.min(d, ARCADE_DEG) / ARCADE_DEG + 0.18 * Math.max(0, d - ARCADE_DEG) / (FP_DEG - ARCADE_DEG);
+}
+// ox, oy：變形原點（畫布內座標）；sx0, sy0：原點在螢幕上的位置
 function stageParams() {
-  const t = S.tilt, w = S.r.w, h = S.r.h;
-  return { P: PERSP, th: (TILT_DEG * t * Math.PI) / 180, k: 1 + 0.35 * t, ox: w / 2, oy: h * S.cam.anchorY };
+  const deg = S.tiltDeg, b = S.box;
+  const k = 1 + 0.35 * Math.min(deg, ARCADE_DEG) / ARCADE_DEG + 0.2 * Math.max(0, deg - ARCADE_DEG) / (FP_DEG - ARCADE_DEG);
+  const ox = b.w / 2, oy = S.r.h * S.cam.anchorY;
+  return { P: PERSP, th: (deg * Math.PI) / 180, k, ox, oy, sx0: b.l + ox, sy0: b.t + oy };
 }
 // 螢幕座標 → 畫布(未傾斜)座標：CSS perspective + rotateX + scale 的反運算
 function unproject(sx, sy) {
-  const { P, th, k, ox, oy } = stageParams();
-  if (th === 0) return { x: ox + (sx - ox) / k, y: oy + (sy - oy) / k };
-  const Ys = sy - oy;
+  const { P, th, k, ox, oy, sx0, sy0 } = stageParams();
+  if (th === 0) return { x: ox + (sx - sx0) / k, y: oy + (sy - sy0) / k };
+  const Ys = sy - sy0;
   const Y1 = (Ys * P) / (P * Math.cos(th) + Ys * Math.sin(th));
   const f = P / (P - Y1 * Math.sin(th));
-  return { x: ox + (sx - ox) / f / k, y: oy + Y1 / k };
+  return { x: ox + (sx - sx0) / f / k, y: oy + Y1 / k };
 }
 function screenToWorld(sx, sy) { const p = unproject(sx, sy); return S.r.toWorld(S.cam, p.x, p.y); }
 
@@ -173,7 +298,8 @@ function bindInput() {
     moved = false;
     if (ptrs.size === 2) {
       const [a, b] = [...ptrs.values()];
-      pinch0 = { d: Math.hypot(a.x - b.x, a.y - b.y), s: S.cam.scale };
+      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      pinch0 = { d: Math.hypot(a.x - b.x, a.y - b.y), s: S.cam.scale, w: screenToWorld(mx, my) };
     }
   });
   cv.addEventListener("pointermove", (e) => {
@@ -191,6 +317,10 @@ function bindInput() {
       moved = true;
       const [a, b] = [...ptrs.values()];
       setScale(pinch0.s * Math.hypot(a.x - b.x, a.y - b.y) / pinch0.d);
+      if (!S.follow) {  // 以兩指中間為中心縮放
+        const now = screenToWorld((a.x + b.x) / 2, (a.y + b.y) / 2);
+        S.cam.x += pinch0.w.x - now.x; S.cam.y += pinch0.w.y - now.y;
+      }
     }
   });
   const up = (e) => {
@@ -228,11 +358,17 @@ function bindInput() {
   $("btnReport").onclick = () => openReportForm();
   $("btnMissions").onclick = openMissions;
   $("btnMenu").onclick = openMenu;
+  $("btnView").onclick = () => {
+    const i = VIEWS.findIndex((v) => v.id === S.view);
+    const next = VIEWS[(i + 1) % VIEWS.length];
+    setView(next.id);
+    toast(`視角：${next.name}`);
+  };
   $("pickCancel").onclick = () => { S.picking = false; $("pickHint").classList.add("hidden"); openReportForm(S.draft); };
   $("sheetBack").onclick = closeSheet;
 }
 
-function setScale(s) { S.cam.scale = Math.max(0.5, Math.min(8, s)); }
+function setScale(s) { S.cam.scale = Math.max(0.5, Math.min(10, s)); }
 
 function onTap(sx, sy) {
   const w = screenToWorld(sx, sy);
@@ -245,15 +381,24 @@ function onTap(sx, sy) {
     openReportForm(S.draft);
     return;
   }
-  // 點到回報圓點？（以未傾斜畫布座標比較）
+  // 點到回報圓點或右上角的通報氣泡？（以未傾斜畫布座標比較）
   const p = unproject(sx, sy);
-  let hit = null, hd = 22;
+  let hit = null, hd = 22, bubble = false;
   for (const r of visibleReports()) {
     const s = S.r.toScreen(S.cam, r.x, r.y);
     const d = Math.hypot(s.x - p.x, s.y - p.y);
-    if (d < hd) { hd = d; hit = r; }
+    if (d < hd) { hd = d; hit = r; bubble = false; }
+    if (+r.called > 0) {
+      const b = bubblePos(r, s);
+      const db = Math.hypot(b.x - p.x, b.y - p.y);
+      if (db < 12 && db < hd) { hd = db; hit = r; bubble = true; }
+    }
   }
-  if (hit) return openDetail(hit);
+  if (hit) return bubble ? openCallLog(hit) : openDetail(hit);
+  // 畫面邊緣的方向箭頭
+  for (const e of S.edgePins || []) {
+    if (Math.hypot(e.x - p.x, e.y - p.y) < 20) return openPlace(e.poi);
+  }
   let poi = null, pd = 14;
   for (const q of S.map.pois) {
     if (!poiShown(q, S.cam.scale)) continue;
@@ -261,7 +406,10 @@ function onTap(sx, sy) {
     const d = Math.hypot(s.x - p.x, s.y - p.y);
     if (d < pd) { pd = d; poi = q; }
   }
-  if (poi) return toast(`${poi.n}・${POI_STYLE[poi.k]?.name || ""}`, POI_STYLE[poi.k]?.color);
+  if (poi) {
+    if (poi.k === "chief" || poi.k === "police") return openPlace(poi);
+    return toast(`${poi.n}・${POI_STYLE[poi.k]?.name || ""}`, POI_STYLE[poi.k]?.color);
+  }
   for (const n of S.npcs) {
     const s = S.r.toScreen(S.cam, n.x, n.y);
     if (Math.hypot(s.x - p.x, s.y - (p.y + 12)) < 20) { S.bubble = { npc: n, text: n.line(), until: performance.now() + 3200 }; return; }
@@ -272,7 +420,8 @@ function onTap(sx, sy) {
 // ---------- NPC 居民 ----------
 const NPC_LINES = [
   "早安！", "騎樓的機車又擋住了", "這段晚上有點暗", "樓下的狗一直叫", "看到菸蒂記得回報",
-  "巡守隊辛苦了", "今天市場好多人", "孩子上學走這條比較安全", "我也按了「我也遇到」", "有事打 1999",
+  "巡守隊辛苦了", "今天市場好多人", "孩子上學走這條比較安全", "我按了「我已關注」", "有事打 1999",
+  "里長辦公處在樟樹一路119巷", "今天這條路很平安", "升到巡守隊員了！",
 ];
 function spawnNpcs() {
   const roads = S.map.roads.filter((r) => r.n && ["residential", "tertiary", "unclassified", "living_street"].includes(r.k)
@@ -288,6 +437,12 @@ function spawnNpcs() {
     });
   }
 }
+// 世界方向 → 螢幕上的面向
+function facingOf(vx, vy) {
+  const c = Math.cos(S.cam.rot), s = Math.sin(S.cam.rot);
+  const sx = c * vx - s * vy, sy = s * vx + c * vy;
+  return Math.abs(sx) > Math.abs(sy) ? (sx > 0 ? "right" : "left") : (sy > 0 ? "down" : "up");
+}
 function updateNpcs(dt) {
   for (const n of S.npcs) {
     n.t += dt;
@@ -299,8 +454,7 @@ function updateNpcs(dt) {
     }
     const p = pointAlong(n.road.pts, n.s);
     n.x = p.x; n.y = p.y;
-    const dx = p.dx * n.dir, dy = p.dy * n.dir;
-    n.facing = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : (dy > 0 ? "down" : "up");
+    n.facing = facingOf(p.dx * n.dir, p.dy * n.dir);
   }
 }
 
@@ -309,12 +463,12 @@ let last = performance.now();
 function loop(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  update(dt);
+  update(dt, now);
   render(now);
   requestAnimationFrame(loop);
 }
 
-function update(dt) {
+function update(dt, now) {
   const pl = S.player;
   const ox = pl.x, oy = pl.y;
   pl.t += dt;
@@ -330,11 +484,16 @@ function update(dt) {
     if (K.has("arrowright") || K.has("d")) kx += 1;
     if (K.has("arrowup") || K.has("w")) ky -= 1;
     if (K.has("arrowdown") || K.has("s")) ky += 1;
-    if (kx || ky) { S.moveTarget = null; const m = Math.hypot(kx, ky); vx = kx / m; vy = ky / m; }
-    else if (S.joy.x || S.joy.y) { vx = S.joy.x; vy = S.joy.y; }
+    let sx = 0, sy = 0, screen = false;   // 搖桿與方向鍵以螢幕方向為準
+    if (kx || ky) { S.moveTarget = null; const m = Math.hypot(kx, ky); sx = kx / m; sy = ky / m; screen = true; }
+    else if (S.joy.x || S.joy.y) { sx = S.joy.x; sy = S.joy.y; screen = true; }
     else if (S.moveTarget) {
       const dx = S.moveTarget.x - pl.x, dy = S.moveTarget.y - pl.y, d = Math.hypot(dx, dy);
       if (d < 1) S.moveTarget = null; else { vx = dx / d; vy = dy / d; }
+    }
+    if (screen) {
+      const c = Math.cos(S.cam.rot), s = Math.sin(S.cam.rot);
+      vx = c * sx + s * sy; vy = -s * sx + c * sy;
     }
     pl.x += vx * WALK_SPEED * dt; pl.y += vy * WALK_SPEED * dt;
     const [w, h] = S.map.size;
@@ -342,9 +501,20 @@ function update(dt) {
   }
   const step = Math.hypot(pl.x - ox, pl.y - oy);
   pl.moving = step > 0.02;
-  if (pl.moving) pl.facing = Math.abs(vx) > Math.abs(vy) ? (vx > 0 ? "right" : "left") : (vy > 0 ? "down" : "up");
+  if (pl.moving) {
+    pl.facing = facingOf(vx, vy);
+    // 沒有方向感測時，用行進方向當作「手機方向」
+    const hd = Math.atan2(vx, -vy);
+    S.moveHeading += wrapAng(hd - S.moveHeading) * Math.min(1, dt * 2.5);
+  }
   if (step < 30) S.walkAcc += step;
   if (S.walkAcc >= 10) { track("walk", { meters: S.walkAcc }); S.walkAcc = 0; }
+
+  // 視角旋轉
+  let target = 0;
+  if (S.view !== "north") target = -(S.compassAt && now - S.compassAt < 3000 ? S.compass : S.moveHeading);
+  S.cam.rot = wrapAng(S.cam.rot + wrapAng(target - S.cam.rot) * Math.min(1, dt * 5));
+  if (S.view === "north" && Math.abs(S.cam.rot) < 0.001) S.cam.rot = 0;
 
   // 騎樓偵測 → 微透視
   const na = nearestArcade(S.map.arcades, pl.x, pl.y);
@@ -359,10 +529,10 @@ function update(dt) {
       if (!S.arcadesVisited.has(key)) { S.arcadesVisited.add(key); track("arcade"); }
     } else b.classList.add("hidden");
   }
-  const tt = S.arcade ? 1 : 0;
-  S.tilt += (tt - S.tilt) * Math.min(1, dt * 4);
-  if (Math.abs(S.tilt - tt) < 0.002) S.tilt = tt;
-  S.cam.anchorY = 0.5 + 0.12 * S.tilt;
+  const td = S.view === "fp" ? FP_DEG : S.arcade ? ARCADE_DEG : 0;
+  S.tiltDeg += (td - S.tiltDeg) * Math.min(1, dt * 4);
+  if (Math.abs(S.tiltDeg - td) < 0.05) S.tiltDeg = td;
+  S.cam.anchorY = (screenAnchor() * innerHeight - S.box.t) / S.r.h;
 
   // 任務：到某地點
   for (const m of missionsFor(S.profile?.role, S.progress)) {
@@ -377,8 +547,8 @@ function update(dt) {
     const d = Math.hypot(r.x - pl.x, r.y - pl.y);
     if (d < NEAR_ALERT_M && !S.alerted.has(r.id)) {
       S.alerted.add(r.id);
-      toast(`前方約 ${Math.round(d)} 公尺：${CAT[r.cat]?.name || "回報"}`, CAT[r.cat]?.color);
-      if (S.mode === "gps" && navigator.vibrate) navigator.vibrate(80);
+      toast(`${isAlarm(r) ? "警報・" : ""}前方約 ${Math.round(d)} 公尺：${CAT[r.cat]?.name || "回報"}`, isAlarm(r) ? "#dc2626" : CAT[r.cat]?.color);
+      if (S.mode === "gps" && navigator.vibrate) navigator.vibrate(isAlarm(r) ? [80, 60, 80] : 80);
     } else if (d > NEAR_ALERT_M * 2) S.alerted.delete(r.id);
   }
   if (S.route && Math.hypot(S.route.x - pl.x, S.route.y - pl.y) < 10) { toast("已抵達"); S.route = null; }
@@ -387,16 +557,52 @@ function update(dt) {
   if (S.follow) { S.cam.x += (pl.x - S.cam.x) * Math.min(1, dt * 5); S.cam.y += (pl.y - S.cam.y) * Math.min(1, dt * 5); }
 }
 
+const bubblePos = (r, s) => { const rad = dotRadius(r); return { x: s.x + rad + 5, y: s.y - rad - 6 }; };
+const dotRadius = (r) => 6 + Math.min(people(r) - 1, 6) * 1.3;
+
+// 警報：警車燈
+function drawSiren(ctx, x, y, t) {
+  const on = Math.floor(t * 4) % 2;
+  ctx.save();
+  const ph = (t % 1) / 1;
+  ctx.strokeStyle = on ? "#dc2626" : "#2563eb"; ctx.globalAlpha = 1 - ph; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.arc(x, y, 10 + ph * 16, 0, Math.PI * 2); ctx.stroke();
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = "#1f2937"; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.roundRect(x - 11, y + 1, 22, 7, 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = on ? "#ef4444" : "#3b82f6";
+  ctx.beginPath(); ctx.arc(x, y + 1, 8, Math.PI, 0); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "rgba(255,255,255,0.8)";
+  ctx.fillRect(x - 1.2, y - 5, 2.4, 4);
+  ctx.restore();
+}
+
 function render(now) {
   const { P, th, k, ox, oy } = stageParams();
   const st = $("stage");
   st.style.transformOrigin = `${ox}px ${oy}px`;
   st.style.transform = th ? `perspective(${P}px) rotateX(${(th * 180) / Math.PI}deg) scale(${k})` : "";
 
-  S.r.draw(S.cam, { tilt: S.tilt, arcade: S.arcade });
+  S.r.draw(S.cam, { tiltDeg: S.tiltDeg, arcade: S.arcade });
+  $("needle").style.transform = `rotate(${S.cam.rot}rad)`;   // 指北針
   const ctx = S.r.ctx;
   const sc = (x, y) => S.r.toScreen(S.cam, x, y);
   const t = now / 1000;
+
+  // 第一人稱：遠處淡出，地平線上放山景
+  const hills = $("hills");
+  if (S.tiltDeg > ARCADE_DEG + 1) {
+    const Y1 = k * (0 - oy), yTop = (Y1 * P * Math.cos(th)) / (P - Y1 * Math.sin(th)) + stageParams().sy0;
+    hills.style.top = `${yTop - 64}px`;
+    hills.style.opacity = (S.tiltDeg - ARCADE_DEG) / (FP_DEG - ARCADE_DEG);
+    hills.classList.remove("hidden");
+  } else hills.classList.add("hidden");
+  if (S.tiltDeg > ARCADE_DEG + 1) {
+    const a = (S.tiltDeg - ARCADE_DEG) / (FP_DEG - ARCADE_DEG);
+    const g = ctx.createLinearGradient(0, 0, 0, S.r.h * 0.18);
+    g.addColorStop(0, `rgba(214,230,244,${a})`); g.addColorStop(1, "rgba(214,230,244,0)");
+    ctx.fillStyle = g; ctx.fillRect(0, 0, S.r.w, S.r.h * 0.18);
+  }
 
   // 導引線
   if (S.route) {
@@ -411,25 +617,40 @@ function render(now) {
     ctx.beginPath(); ctx.arc(m.x, m.y, 6 + Math.sin(t * 6) * 2, 0, Math.PI * 2); ctx.stroke();
   }
 
-  // 回報圓點
+  // 回報圓點：已改善 = 淡灰；改善後又有人回報 = 警車燈；有人通報 = 右上角氣泡
   for (const r of visibleReports()) {
     const c = CAT[r.cat]; if (!c) continue;
     const s = sc(r.x, r.y);
     if (s.x < -30 || s.y < -30 || s.x > S.r.w + 30 || s.y > S.r.h + 30) continue;
-    const res = isResolved(r);
-    const rad = 6 + Math.min(+r.metoo || 0, 6) * 1.3;
-    const fresh = Date.now() - new Date(r.created).getTime() < 86400000;
+    const rad = dotRadius(r);
     ctx.save();
-    ctx.globalAlpha = res ? 0.4 : 1;
-    if (fresh && !res) {
-      const ph = (t % 1.6) / 1.6;
-      ctx.strokeStyle = c.color; ctx.globalAlpha = 1 - ph; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(s.x, s.y, rad + ph * 14, 0, Math.PI * 2); ctx.stroke();
-      ctx.globalAlpha = 1;
+    if (isAlarm(r)) {
+      drawSiren(ctx, s.x, s.y, t);
+    } else if (isResolved(r)) {
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = "#cbd5e1"; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(s.x, s.y, rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#64748b"; ctx.font = "bold 10px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText("✓", s.x, s.y + 0.5);
+    } else {
+      if (Date.now() - lastOf(r) < 86400000) {
+        const ph = (t % 1.6) / 1.6;
+        ctx.strokeStyle = c.color; ctx.globalAlpha = 1 - ph; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(s.x, s.y, rad + ph * 14, 0, Math.PI * 2); ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+      ctx.fillStyle = c.color; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(s.x, s.y, rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     }
-    ctx.fillStyle = c.color; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2.5;
-    ctx.beginPath(); ctx.arc(s.x, s.y, rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    if (res) { ctx.fillStyle = "#fff"; ctx.font = "bold 10px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("✓", s.x, s.y + 0.5); }
+    if (+r.called > 0 && !isResolved(r)) {
+      const b = bubblePos(r, s);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = "#fff"; ctx.strokeStyle = "#2b2d42"; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.roundRect(b.x - 9, b.y - 7, 18, 14, 4); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(b.x - 5, b.y + 6.5); ctx.lineTo(b.x - 8, b.y + 11); ctx.lineTo(b.x - 1, b.y + 6.5); ctx.fill();
+      ctx.fillStyle = "#2b2d42"; ctx.font = `10px "Cubic11", sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText("報", b.x, b.y + 0.5);
+    }
     ctx.restore();
   }
   if (S.picking || (S.draft && S.draft.picked && !$("sheet").classList.contains("hidden"))) {
@@ -438,12 +659,11 @@ function render(now) {
     ctx.beginPath(); ctx.arc(s.x, s.y, 7, 0, Math.PI * 2); ctx.fill();
   }
 
-  // 角色（依 y 排序）
+  // 角色（依螢幕 y 排序）
   const actors = [...S.npcs.map((n) => ({ ...n, npc: n })), { ...S.player, head: roleOf().head, body: roleOf().body, me: true }]
-    .sort((a, b) => a.y - b.y);
-  const lift = 1 / Math.max(0.6, Math.cos(th)); // 傾斜時角色看起來仍是站著的
-  for (const a of actors) {
-    const s = sc(a.x, a.y);
+    .map((a) => ({ a, s: sc(a.x, a.y) })).sort((p, q) => p.s.y - q.s.y);
+  const lift = 1 / Math.max(0.5, Math.cos(th)); // 傾斜時角色看起來仍是站著的
+  for (const { a, s } of actors) {
     if (s.x < -30 || s.y < -40 || s.x > S.r.w + 30 || s.y > S.r.h + 40) continue;
     if (a.me && S.mode === "gps" && S.gpsAcc) {
       ctx.fillStyle = "rgba(37,99,235,0.12)";
@@ -453,25 +673,67 @@ function render(now) {
     drawSlime(ctx, 0, 0, { head: a.head, body: a.body, t: a.t, moving: a.moving, facing: a.facing,
       size: a.me ? 1.15 : 0.9, alpha: a.me ? 1 : 0.9 });
     ctx.restore();
+    if (a.me && S.fx && now < S.fx.until) {   // 升級特效
+      const e = 1 - (S.fx.until - now) / 2200;
+      ctx.save(); ctx.fillStyle = "#facc15";
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2 + e * 3, rr = 14 + e * 26;
+        ctx.globalAlpha = 1 - e;
+        ctx.fillRect(s.x + Math.cos(ang) * rr - 2, s.y - 14 * lift + Math.sin(ang) * rr - 2, 4, 4);
+      }
+      ctx.restore();
+    }
   }
   if (S.bubble) {
     if (now > S.bubble.until) S.bubble = null;
     else { const s = sc(S.bubble.npc.x, S.bubble.npc.y); drawBubble(ctx, s.x, s.y, S.bubble.text); }
   }
+
+  // 里長辦公處、派出所不在畫面內時，在邊緣標出方向
+  S.edgePins = [];
+  // 看得到的範圍（畫布座標）：工具列下方到按鈕上方
+  const VH = innerHeight, VW = innerWidth;
+  const top = unproject(VW / 2, 120).y, bot = unproject(VW / 2, VH - 100).y;
+  const left = unproject(24, VH * 0.6).x, right = unproject(VW - 24, VH * 0.6).x;
+  for (const poi of S.pins) {
+    const s = sc(poi.x, poi.y);
+    if (s.x > left && s.x < right && s.y > top && s.y < bot) continue;
+    const cx = (left + right) / 2, cy = S.r.h * S.cam.anchorY, dx = s.x - cx, dy = s.y - cy;
+    const f = Math.min(Math.abs((right - cx) / (dx || 1e-6)), Math.abs(((dy < 0 ? cy - top : bot - cy)) / (dy || 1e-6)));
+    const ex = cx + dx * f, ey = cy + dy * f, ang = Math.atan2(dy, dx);
+    ctx.save(); ctx.translate(ex, ey); ctx.rotate(ang);
+    ctx.fillStyle = POI_STYLE[poi.k].color;
+    ctx.beginPath(); ctx.moveTo(20, 0); ctx.lineTo(11, -6); ctx.lineTo(11, 6); ctx.fill();
+    ctx.restore();
+    drawPoiIcon(ctx, poi.k, ex, ey, 10);
+    S.edgePins.push({ x: ex, y: ey, poi });
+  }
 }
 
-// ---------- 任務 / 貢獻 ----------
+// ---------- 任務 / 等級 ----------
 function roleOf() { return ROLES.find((r) => r.id === S.profile?.role) || ROLES[0]; }
 function track(event, opts) {
   if (!S.profile) return;
-  const done = record(S.progress, S.profile.role, event, opts);
+  const { finished, levelUp } = record(S.progress, S.profile.role, event, opts);
   saveProgress(S.progress);
-  for (const m of done) toast(`任務完成：${m.text}（+${POINTS.mission}）`, "#16a34a");
+  for (const m of finished) toast(`任務完成：${m.text}（+${POINTS.mission}）`, "#16a34a");
+  if (levelUp) showLevelUp(levelUp);
   updateWho();
 }
+function showLevelUp(L) {
+  S.fx = { until: performance.now() + 2200 };
+  const el = $("levelUp");
+  el.innerHTML = `<small>升級</small>Lv${L.lv} ${esc(L.name)}`;
+  el.classList.remove("hidden");
+  el.style.animation = "none"; void el.offsetWidth; el.style.animation = "";
+  clearTimeout(showLevelUp.t);
+  showLevelUp.t = setTimeout(() => el.classList.add("hidden"), 2600);
+  if (navigator.vibrate) navigator.vibrate([40, 40, 40]);
+}
 function updateWho() {
-  $("whoRole").textContent = S.profile ? `${api.anonId()}・${roleOf().name}・${titleFor(S.progress.points)}` : "";
-  $("whoPts").textContent = S.profile ? `${S.progress.points} 分` : "";
+  const L = levelOf(S.progress?.points || 0);
+  $("whoRole").textContent = S.profile ? `${api.anonId()}・Lv${L.lv} ${L.name}・${roleOf().name}` : "";
+  $("whoPts").textContent = S.profile ? `${S.progress.points} 經驗` : "";
 }
 
 // ---------- 底部面板 ----------
@@ -506,20 +768,31 @@ function openRolePicker(first) {
     S.profile = { role: sel };
     localStorage.setItem("cw_profile", JSON.stringify(S.profile));
     updateWho(); closeSheet();
+    track("login");
     if (first) openHelp();
   };
 }
 
 function openMissions() {
   const ms = missionsFor(S.profile?.role, S.progress);
-  openSheet(`
-    <h2>今日任務・${roleOf().name}</h2>
-    ${ms.map((m) => `<div class="mission ${m.done ? "done" : ""}"><span style="flex:1">${m.done ? "✓ " : ""}${esc(m.text)}</span>
+  const L = levelOf(S.progress.points);
+  const row = (m) => `<div class="mission ${m.done ? "done" : ""}"><span style="flex:1">${m.done ? "✓ " : ""}${esc(m.text)}</span>
       <span class="bar"><i style="width:${(m.value / m.goal) * 100}%"></i></span>
-      <span class="muted">${m.value}/${m.goal}</span></div>`).join("")}
-    <h3>貢獻值</h3>
-    <p>${S.progress.points} 分・${titleFor(S.progress.points)}</p>
-    <p class="muted">回報 +${POINTS.report}・確認 +${POINTS.confirm}・完成任務 +${POINTS.mission}</p>
+      <span class="muted">${m.type === "walk" ? m.value + "/" + m.goal + "m" : m.value + "/" + m.goal}</span></div>`;
+  openSheet(`
+    <div class="level">
+      <div class="lv">Lv${L.lv}</div>
+      <div style="flex:1"><b>${esc(L.name)}</b>
+        <div class="xp"><i style="width:${Math.round(L.ratio * 100)}%"></i></div>
+        <span class="muted">${S.progress.points} 經驗${L.to ? `・再 ${L.to - S.progress.points} 升到 ${esc(LEVELS[L.lv].name)}` : "・最高等級"}</span></div>
+    </div>
+    <h3>每日任務</h3>
+    ${ms.filter((m) => m.id.startsWith("d_")).map(row).join("")}
+    <h3>${esc(roleOf().name)}任務</h3>
+    ${ms.filter((m) => !m.id.startsWith("d_")).map(row).join("")}
+    <p class="muted" style="margin-top:10px">登入 +${POINTS.login}・回報 +${POINTS.report}・平安 +${POINTS.safe}・關注或我也遇到 +${POINTS.confirm}・通報 +${POINTS.call}・改善 +${POINTS.resolve}・完成任務 +${POINTS.mission}</p>
+    <h3>等級</h3>
+    <div class="levels">${LEVELS.map((l, i) => `<span class="${i + 1 === L.lv ? "sel" : i + 1 < L.lv ? "past" : ""}">Lv${i + 1} ${l.name}</span>`).join("")}</div>
     <button class="btn wide alt" id="mClose">關閉</button>`);
   $("mClose").onclick = closeSheet;
 }
@@ -528,6 +801,7 @@ function openMenu() {
   openSheet(`
     <h2>選單</h2>
     <button class="menu-item" id="mWhisper">悄悄話</button>
+    <button class="menu-item" id="mChief">里長與派出所</button>
     <button class="menu-item" id="mRole">更換角色</button>
     <button class="menu-item" id="mFilter">篩選回報</button>
     <button class="menu-item" id="mHelp">怎麼玩</button>
@@ -535,16 +809,45 @@ function openMenu() {
     <button class="menu-item" id="mAbout">資料來源</button>
     <button class="btn wide alt" id="mClose">關閉</button>`);
   $("mWhisper").onclick = () => openWhisper();
+  $("mChief").onclick = () => openPlace(S.pins.find((p) => p.k === "chief") || S.pins[0]);
   $("mRole").onclick = () => openRolePicker(false);
   $("mFilter").onclick = openFilter;
   $("mHelp").onclick = openHelp;
   $("mIcons").onclick = openIcons;
   $("mAbout").onclick = () => openSheet(`<h2>資料來源</h2>
     <p>${esc(S.map.attribution)}</p>
+    <p class="muted">${esc(S.vil?.source || "")}</p>
     <p class="muted">騎樓範圍為依道路與建物推算，可能與現場不同。</p>
     <p class="muted">${api.isOnline() ? "回報資料儲存於社區共用試算表。" : "單機模式：回報只存在這支手機。"}</p>
     <button class="btn wide alt" onclick="document.getElementById('sheetBack').click()">關閉</button>`);
   $("mClose").onclick = closeSheet;
+}
+
+// 里長辦公處 / 派出所
+function openPlace(poi) {
+  if (!poi) return;
+  const ll = S.geo.toLatLon(poi.x, poi.y);
+  let body = "";
+  if (poi.k === "police") {
+    const s = poi.station;
+    body = `<p>${esc(s.addr)}</p>${telRow(s.n, s.tel)}${telRow("緊急報案", "110")}`;
+  } else {
+    body = poi.village.split("、").map((v) => {
+      const c = S.vil.chiefs[v];
+      return `<h3>${esc(v)}・里長 ${esc(c.name)}</h3><p class="muted">${esc(c.addr)}</p>${telRow("市話", c.tel)}${telRow("手機", c.mobile)}`;
+    }).join("");
+  }
+  openSheet(`
+    <h2><canvas id="pIcon" width="24" height="24"></canvas>${esc(poi.n)}</h2>
+    ${body}
+    <p class="muted">距離你約 ${Math.round(Math.hypot(poi.x - S.player.x, poi.y - S.player.y))} 公尺（${ll.lat.toFixed(5)}, ${ll.lon.toFixed(5)}）</p>
+    <div class="row" style="margin-top:10px">
+      <button class="btn alt" id="pGo">在地圖上帶我去</button>
+      <button class="btn alt" id="pClose">關閉</button>
+    </div>`);
+  drawPoiIcon($("pIcon").getContext("2d"), poi.k, 12, 12, 10);
+  $("pGo").onclick = () => { S.route = { x: poi.x, y: poi.y }; S.follow = true; closeSheet(); };
+  $("pClose").onclick = closeSheet;
 }
 
 function openIcons() {
@@ -553,6 +856,10 @@ function openIcons() {
     <h3>地標</h3><div id="iconList"></div>
     <h3>回報類別</h3>
     <div class="grid">${CATEGORIES.map((c) => `<div class="row"><span class="dot" style="background:${c.color}"></span>${c.name}</div>`).join("")}</div>
+    <h3>處理狀態</h3>
+    <div class="row" style="margin:6px 0"><canvas id="iBubble" width="28" height="24"></canvas>有人通報（點氣泡看通報管道）</div>
+    <div class="row" style="margin:6px 0"><span class="dot" style="background:#cbd5e1"></span>已改善</div>
+    <div class="row" style="margin:6px 0"><canvas id="iSiren" width="28" height="24"></canvas>改善後又有人回報（警報）</div>
     <button class="btn wide alt" id="iClose">關閉</button>`);
   const box = $("iconList");
   for (const [k, st] of Object.entries(POI_STYLE)) {
@@ -562,9 +869,14 @@ function openIcons() {
     const c = document.createElement("canvas");
     c.width = 24; c.height = 24;
     drawPoiIcon(c.getContext("2d"), k, 12, 12, 9);
-    row.appendChild(c); row.appendChild(document.createTextNode(st.name));
+    row.appendChild(c); row.appendChild(document.createTextNode(st.name + (st.always ? "（一直顯示）" : "")));
     box.appendChild(row);
   }
+  drawSiren($("iSiren").getContext("2d"), 14, 13, 0.1);
+  const b = $("iBubble").getContext("2d");
+  b.fillStyle = "#fff"; b.strokeStyle = "#2b2d42"; b.lineWidth = 1.5;
+  b.beginPath(); b.roundRect(5, 3, 18, 14, 4); b.fill(); b.stroke();
+  b.fillStyle = "#2b2d42"; b.font = `10px "Cubic11", sans-serif`; b.textAlign = "center"; b.textBaseline = "middle"; b.fillText("報", 14, 10.5);
   $("iClose").onclick = closeSheet;
 }
 
@@ -584,11 +896,12 @@ function openFilter() {
 function openHelp() {
   openSheet(`
     <h2>怎麼玩</h2>
-    <p>・開 <b>GPS</b>，角色會跟著你在忠孝里走；沒開就用左下搖桿或點地圖移動。</p>
-    <p>・走進騎樓或室內人行道，畫面會轉成立體視角。</p>
-    <p>・看到二手菸、狗吠、路燈昏暗、人行道雜物等，按「＋ 回報」。</p>
-    <p>・點地圖上的圓點：按「我也遇到」累積證據，或照「處理方式」直接撥電話。</p>
-    <p>・靠近有回報的地點時會提醒你。</p>
+    <p>・開 <b>GPS</b>，角色會跟著你在忠孝里走；沒開就用左下搖桿或點地圖移動。兩指可縮放。</p>
+    <p>・右上角切換視角：指北、手機方向、第一人稱。走進騎樓也會轉成立體視角。</p>
+    <p>・看到問題按「＋ 回報」；沒問題可按「這裡平安」。同類別 5 公尺內會合併成同一件。</p>
+    <p>・點圓點：按「我也遇到」或「我已關注」，打過電話按「我已通報」，處理好了按「已改善」。</p>
+    <p>・自己的回報 ${CANCEL_HOURS} 小時內可以取消。</p>
+    <p>・每天完成任務累積經驗，從菜鳥市民一路升級。</p>
     <button class="btn wide" id="hOk">知道了</button>`);
   $("hOk").onclick = closeSheet;
 }
@@ -628,16 +941,18 @@ export function formatAddr(a) {
 }
 
 function placeText(x, y, a) {
-  const inside = pointInPoly(x, y, S.map.boundary) ? "" : "（里界外）";
+  const v = villageAt(x, y);
+  const tag = v && v !== "忠孝里" ? `（${v}）` : "";
   const s = formatAddr(a);
-  if (s) return s + (a.no ? "" : "附近") + inside;
+  if (s) return s + (a.no ? "" : "附近") + tag;
   return nearRoad(x, y);
 }
 
 function nearRoad(x, y) {
   const g = guessAddress(x, y);
-  const inside = pointInPoly(x, y, S.map.boundary) ? "" : "（里界外）";
-  return (g.road ? formatAddr(g) + "附近" : "忠孝里") + inside;
+  const v = villageAt(x, y);
+  const tag = v && v !== "忠孝里" ? `（${v}）` : "";
+  return (g.road ? formatAddr(g) + "附近" : v || "忠孝里") + tag;
 }
 
 function localInput(d) {  // Date → datetime-local 字串
@@ -667,7 +982,9 @@ function openReportForm(draft) {
   const opts = (list) => list.map((r) => `<option value="${esc(r)}" ${r === a.road ? "selected" : ""}>${esc(r)}</option>`).join("");
   const floors = ["", -2, -1, ...Array.from({ length: 30 }, (_, i) => i + 1)];
   openSheet(`
-    <h2>回報社區問題</h2>
+    <h2>回報</h2>
+    <button class="btn wide safe" id="rSafe">✓ 這裡平安，沒有問題</button>
+    <h3>或選擇問題類別</h3>
     <div class="grid" id="rCats">${CATEGORIES.map((c) => `<button class="opt ${d.cat === c.id ? "sel" : ""}" data-c="${c.id}"><span class="dot" style="background:${c.color}"></span>${c.name}</button>`).join("")}</div>
     <h3>位置</h3>
     <div class="row"><button class="seg ${d.picked ? "" : "sel"}" id="rHere">我現在的位置</button><button class="seg ${d.picked ? "sel" : ""}" id="rPick">在地圖上選</button></div>
@@ -721,6 +1038,18 @@ function openReportForm(draft) {
     $("sheet").classList.add("hidden"); $("sheetBack").classList.add("hidden");
     S.picking = true; $("pickHint").classList.remove("hidden");
   };
+  $("rSafe").onclick = async () => {
+    syncAddr();
+    const ll = S.geo.toLatLon(d.x, d.y);
+    $("rSafe").disabled = true;
+    try {
+      await api.reportSafe({ lat: +ll.lat.toFixed(5), lon: +ll.lon.toFixed(5), road: a.road, village: villageAt(d.x, d.y) });
+      track("safe");
+      S.draft = null;
+      closeSheet();
+      toast(`平安回報（+${POINTS.safe}）`, "#16a34a");
+    } catch (e) { $("rErr").textContent = e.message; $("rSafe").disabled = false; }
+  };
   $("rSend").onclick = async () => {
     syncAddr();
     const at = new Date(d.at);
@@ -730,12 +1059,13 @@ function openReportForm(draft) {
     const ll = S.geo.toLatLon(d.x, d.y);
     $("rSend").disabled = true; $("rSend").textContent = "送出中…";
     try {
-      await api.addReport({ cat: d.cat, at: at.toISOString(), freq: d.freq, lat: +ll.lat.toFixed(6), lon: +ll.lon.toFixed(6),
-        road: a.road, lane: a.lane, alley: a.alley, no: a.no, sub: a.sub, floor: a.floor });
+      const res = await api.addReport({ cat: d.cat, at: at.toISOString(), freq: d.freq, lat: +ll.lat.toFixed(6), lon: +ll.lon.toFixed(6),
+        road: a.road, lane: a.lane, alley: a.alley, no: a.no, sub: a.sub, floor: a.floor, village: villageAt(d.x, d.y) });
       track("report", { cat: d.cat });
       S.draft = null;
       closeSheet();
-      toast(`已回報：${CAT[d.cat].name}（+${POINTS.report}）`, CAT[d.cat].color);
+      if (res.merged) toast(`附近已有同類回報，已合併（共 ${people(res.report)} 人次）`, CAT[d.cat].color);
+      else toast(`已回報：${CAT[d.cat].name}（+${POINTS.report}）`, CAT[d.cat].color);
       await refreshReports();
     } catch (e) {
       $("rErr").textContent = e.message;
@@ -753,70 +1083,120 @@ function ago(iso) {
   return `${Math.floor(m / 1440)} 天前`;
 }
 
-function contactRows(c) {
+function telRow(label, tel) {
+  if (!tel) return "";
+  return `<a class="tel" href="tel:${esc(tel)}">${esc(label)}<b>${formatTel(tel)}</b></a>`;
+}
+
+// 處理方式：里長、派出所依回報位置帶入
+function contactRows(c, r) {
+  const v = reportVillage(r);
   return c.actions.map((a) => {
+    if (a.local === "chief") {
+      const ch = S.vil?.chiefs[v];
+      if (!ch) return "";
+      return telRow(`${v}長 ${ch.name}`, ch.tel || ch.mobile) + (ch.tel && ch.mobile ? telRow(`${v}長 手機`, ch.mobile) : "");
+    }
+    if (a.local === "police") {
+      const p = nearestPolice(r.x, r.y);
+      return p ? telRow(p.station.n, p.station.tel) : "";
+    }
     const item = a.local ? LOCAL_CONTACTS[a.local] : a;
     if (item?.url) return `<a class="tel" href="${esc(item.url)}" target="_blank" rel="noopener">${esc(item.label)}<b>開啟網站</b></a>`;
-    if (!item || !item.tel) return "";
-    const shown = formatTel(item.tel);
-    return `<a class="tel" href="tel:${item.tel}">${esc(item.label)}<b>${shown}</b></a>`;
+    return item ? telRow(item.label, item.tel) : "";
   }).join("");
 }
 
 export function formatTel(t) {
-  if (/^0800\d{6}$/.test(t)) return t.replace(/^(\d{4})(\d{3})(\d{3})$/, "$1-$2-$3");
-  if (/^02\d{8}$/.test(t)) return t.replace(/^(\d{2})(\d{4})(\d{4})$/, "$1-$2-$3");
-  if (/^09\d{8}$/.test(t)) return t.replace(/^(\d{4})(\d{3})(\d{3})$/, "$1-$2-$3");
-  return t;
+  t = String(t || "");
+  const [num, ext] = t.split(",");
+  let s = num;
+  if (/^0800\d{6}$/.test(num)) s = num.replace(/^(\d{4})(\d{3})(\d{3})$/, "$1-$2-$3");
+  else if (/^02\d{8}$/.test(num)) s = num.replace(/^(\d{2})(\d{4})(\d{4})$/, "$1-$2-$3");
+  else if (/^09\d{8}$/.test(num)) s = num.replace(/^(\d{4})(\d{3})(\d{3})$/, "$1-$2-$3");
+  return ext ? `${s}#${ext}` : s;
 }
 
 function nearbySame(r) {
   return S.reports.filter((o) => o.cat === r.cat && Math.hypot(o.x - r.x, o.y - r.y) < 50
-    && Date.now() - new Date(o.created).getTime() < 30 * 86400000);
+    && Date.now() - lastOf(o) < 30 * 86400000);
 }
 
 function complaintText(r) {
   const c = CAT[r.cat];
   const list = nearbySame(r);
-  const n = list.length + list.reduce((s, o) => s + (+o.metoo || 0), 0);
+  const n = list.reduce((s, o) => s + people(o), 0);
   const hours = {};
   for (const o of list) { const h = new Date(o.at || o.created).getHours(); if (!isNaN(h)) hours[h] = (hours[h] || 0) + 1; }
   const top = Object.entries(hours).sort((a, b) => b[1] - a[1])[0];
   const freqN = (id) => list.filter((o) => o.freq === id).length;
   const freqText = [["daily", "幾乎每天"], ["weekly", "每週數次"]].map(([id, name]) => freqN(id) ? `${freqN(id)} 筆表示${name}` : "").filter(Boolean).join("、");
-  return `新北市汐止區忠孝里 ${placeText(r.x, r.y, r)}（約 ${(+r.lat).toFixed(5)}, ${(+r.lon).toFixed(5)}）` +
+  return `新北市汐止區${reportVillage(r) || "忠孝里"} ${formatAddr(r) || nearRoad(r.x, r.y)}（約 ${(+r.lat).toFixed(5)}, ${(+r.lon).toFixed(5)}）` +
     `近 30 天社區居民回報「${c.name}」共 ${n} 人次` +
     (r.at ? `，最近一次發生於 ${fmtTime(r.at)}` : "") +
     (top && list.length > 1 ? `，多在 ${top[0]} 時前後發生` : "") +
-    (freqText ? `，其中 ${freqText}` : "") + "。請協助查處，謝謝。";
+    (freqText ? `，其中 ${freqText}` : "") +
+    (isAlarm(r) ? `。此處 ${fmtTime(r.resolvedAt)} 曾標記改善，之後仍有人回報` : "") + "。請協助查處，謝謝。";
 }
+
+const channelText = (r) => {
+  const n = {};
+  for (const ch of r.channels || []) n[ch] = (n[ch] || 0) + 1;
+  return Object.entries(n).map(([k, v]) => `${k === "里長" ? (reportVillage(r) || "") + "長" : k}${v > 1 ? " ×" + v : ""}`).join("、");
+};
+
+function statusTag(r) {
+  if (isAlarm(r)) return '<span class="tag alarm">改善後又出現</span>';
+  if (isResolved(r)) return '<span class="tag done">已改善</span>';
+  if (+r.called > 0) return '<span class="tag">已通報</span>';
+  return "";
+}
+
+function resolveText(r) {
+  if (!r.resolvedAt) return "";
+  return `<div class="box"><b>改善紀錄</b>・${esc(fmtTime(r.resolvedAt))}<br>${esc(r.method)}${r.person ? `・負責人：${esc(r.personRole)} ${esc(r.person)}` : ""}${r.hasProof ? "・附照片（管理者收存）" : ""}</div>`;
+}
+
+function isMineOwn(r) { return api.myReports().some((m) => m.id === r.id && m.kind === "own"); }
 
 function openDetail(r) {
   const c = CAT[r.cat];
   const freq = FREQ_OPTIONS.find((w) => w.id === r.freq)?.name || "";
-  const vbtn = (k, label) => `<button data-v="${k}" class="${api.hasVoted(r.id, k) ? "done" : ""}"><span>${+r[k] || 0}</span>${label}</button>`;
+  const v = reportVillage(r);
+  const mine = api.myEntry(r.id);
+  const vbtn = (k, label, n) => `<button data-v="${k}" class="${api.hasVoted(r.id, k) ? "done" : ""}"><span>${n}</span>${label}</button>`;
+  const resolveBtn = isResolved(r) ? `<button data-v="resolved" class="done"><span>✓</span>已改善</button>`
+    : `<button data-v="resolved"><span>${r.resolvedAt ? "!" : "✓"}</span>已改善</button>`;
   openSheet(`
-    <h2><span class="dot" style="background:${c.color}"></span>${c.name}${isResolved(r) ? '<span class="muted">・已改善</span>' : ""}</h2>
+    <h2><span class="dot" style="background:${isResolved(r) ? "#cbd5e1" : c.color}"></span>${c.name}${statusTag(r)}</h2>
     <p>${esc(placeText(r.x, r.y, r))}</p>
-    <p class="muted">${r.at ? "發生於 " + fmtTime(r.at) : ""}${freq ? "・" + freq : ""}・${ago(r.created)}回報</p>
-    <div class="stats" id="dVotes">${vbtn("metoo", "我也遇到")}${vbtn("called", "我已通報")}${vbtn("resolved", "已改善")}</div>
+    <p class="muted">${v ? esc(v) + "・" : ""}${r.at ? "最近發生 " + fmtTime(r.at) : ""}${freq ? "・" + freq : ""}・${people(r)} 人次・${ago(r.lastAt || r.created)}回報</p>
+    <div class="stats" id="dVotes">${vbtn("metoo", "我也遇到", +r.metoo || 0)}${vbtn("watch", "我已關注", +r.watch || 0)}${vbtn("called", "我已通報", +r.called || 0)}${resolveBtn}</div>
+    ${+r.called > 0 ? `<div class="box" id="dCalls"><b>通報紀錄</b>・${esc(channelText(r))}</div>` : ""}
+    ${resolveText(r)}
     <h3>處理方式</h3>
     <p>${esc(c.tips)}</p>
-    ${contactRows(c)}
+    ${contactRows(c, r)}
     <div class="row" style="margin-top:10px">
       <button class="btn alt" id="dCopy">複製陳情內容</button>
       <button class="btn alt" id="dGo">在地圖上帶我去</button>
       <button class="btn alt" id="dWhisper">悄悄話</button>
     </div>
-    <p class="muted" style="margin-top:8px">附近 50 公尺內 30 天有 ${nearbySame(r).length} 筆同類回報</p>`);
+    ${mine ? `<button class="btn wide danger" id="dCancel">${mine.kind === "own" ? "取消我的回報" : "撤回我的回報"}</button>
+      <p class="muted">回報後 ${CANCEL_HOURS} 小時內可以取消</p>` : ""}
+    <p class="muted" style="margin-top:8px">附近 50 公尺內 30 天有 ${nearbySame(r).length} 件同類回報</p>`);
   $("dVotes").onclick = async (e) => {
     const b = e.target.closest("[data-v]"); if (!b) return;
     const k = b.dataset.v;
+    if (k === "called") return api.hasVoted(r.id, k) ? openCallLog(r) : openCall(r);
+    if (k === "resolved") return isResolved(r) ? toast("已經標記改善") : openResolve(r);
     if (api.hasVoted(r.id, k)) return;
+    if (isMineOwn(r)) return toast("這是你自己的回報");
     try {
       const upd = await api.vote(r.id, k);
-      r[k] = upd ? upd[k] : (+r[k] || 0) + 1;
-      if (k !== "called") track("confirm", { cat: r.cat });
+      if (upd) Object.assign(r, upd); else r[k] = (+r[k] || 0) + 1;
+      track("confirm", { cat: r.cat, watch: k === "watch" });
+      toast(k === "watch" ? `已關注（+${POINTS.confirm}）` : `我也遇到（+${POINTS.confirm}）`, c.color);
       openDetail(r);
       refreshReports();
     } catch (err) { toast(err.message); }
@@ -828,6 +1208,136 @@ function openDetail(r) {
   };
   $("dWhisper").onclick = () => openWhisper(r);
   $("dGo").onclick = () => { S.route = { x: r.x, y: r.y }; S.follow = true; closeSheet(); };
+  if ($("dCalls")) $("dCalls").onclick = () => openCallLog(r);
+  if (mine) $("dCancel").onclick = async () => {
+    if (!confirm(mine.kind === "own" ? "確定取消這筆回報？" : "確定撤回你的回報？")) return;
+    try {
+      const res = await api.cancel(r.id);
+      toast(res.removed ? "已取消回報" : "已撤回你的回報");
+      closeSheet();
+      await refreshReports();
+    } catch (err) { toast(err.message); }
+  };
+}
+
+// 我已通報：選通報管道
+function openCall(r) {
+  const c = CAT[r.cat], v = reportVillage(r);
+  const label = (ch) => (ch === "里長" ? `${v || ""}長` : ch);
+  openSheet(`
+    <h2><span class="dot" style="background:${c.color}"></span>我已通報</h2>
+    <p class="muted">${esc(placeText(r.x, r.y, r))}</p>
+    <h3>透過哪個管道？</h3>
+    <div class="row" id="cCh">${CALL_CHANNELS.map((ch) => `<button class="seg" data-ch="${esc(ch)}">${esc(label(ch))}</button>`).join("")}</div>
+    <h3>還沒打的話</h3>
+    ${contactRows(c, r)}
+    <div class="err" id="cErr"></div>
+    <button class="btn wide" id="cOk" disabled>送出</button>
+    <button class="btn wide alt" id="cBack">返回</button>`);
+  let sel = "";
+  $("cCh").onclick = (e) => {
+    const b = e.target.closest("[data-ch]"); if (!b) return;
+    sel = b.dataset.ch;
+    [...$("cCh").children].forEach((x) => x.classList.toggle("sel", x === b));
+    $("cOk").disabled = false;
+  };
+  $("cBack").onclick = () => openDetail(r);
+  $("cOk").onclick = async () => {
+    $("cOk").disabled = true;
+    try {
+      const upd = await api.vote(r.id, "called", sel);
+      if (upd) Object.assign(r, upd);
+      track("call");
+      toast(`已記錄通報：${label(sel)}（+${POINTS.call}）`, c.color);
+      openDetail(r);
+      refreshReports();
+    } catch (err) { $("cErr").textContent = err.message; $("cOk").disabled = false; }
+  };
+}
+
+// 點右上角氣泡：通報管道與聯絡方式
+function openCallLog(r) {
+  const c = CAT[r.cat];
+  openSheet(`
+    <h2><span class="dot" style="background:${c.color}"></span>${c.name}・通報紀錄${statusTag(r)}</h2>
+    <p class="muted">${esc(placeText(r.x, r.y, r))}</p>
+    <div class="box"><b>已通報 ${+r.called || 0} 次</b><br>${esc(channelText(r)) || "—"}</div>
+    ${resolveText(r)}
+    <h3>通報方式</h3>
+    ${contactRows(c, r)}
+    <button class="btn wide" id="lDetail">查看回報</button>`);
+  $("lDetail").onclick = () => openDetail(r);
+}
+
+// 照片縮成最長邊 1280 的 JPEG
+async function shrinkPhoto(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = url; });
+    const k = Math.min(1, 1280 / Math.max(img.width, img.height));
+    const cv = document.createElement("canvas");
+    cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+    cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+    return cv.toDataURL("image/jpeg", 0.75);
+  } finally { URL.revokeObjectURL(url); }
+}
+
+// 已改善：照片證明／正式文件附照片；口頭宣導填負責人
+function openResolve(r) {
+  const c = CAT[r.cat];
+  openSheet(`
+    <h2><span class="dot" style="background:${c.color}"></span>標記已改善</h2>
+    <p class="muted">${esc(placeText(r.x, r.y, r))}</p>
+    <h3>改善方式</h3>
+    <div class="row" id="vM">${RESOLVE_METHODS.map((m) => `<button class="seg" data-m="${m.id}">${m.name}</button>`).join("")}</div>
+    <div id="vPhoto" class="hidden">
+      <h3>照片（改善後現場或公文）</h3>
+      <label class="btn alt file">選擇或拍攝照片<input type="file" id="vFile" accept="image/*" capture="environment"></label>
+      <img id="vPrev" class="hidden" alt="">
+    </div>
+    <div id="vPerson" class="hidden">
+      <h3>負責人</h3>
+      <div class="row"><select id="vRole">${PERSON_ROLES.map((p) => `<option>${p}</option>`).join("")}</select>
+      <input type="text" id="vName" maxlength="20" placeholder="姓名或稱呼" style="flex:1;width:auto"></div>
+    </div>
+    <div class="err" id="vErr"></div>
+    <button class="btn wide" id="vOk" disabled>送出</button>
+    <button class="btn wide alt" id="vBack">返回</button>`);
+  let method = "", photo = "";
+  const check = () => {
+    const m = RESOLVE_METHODS.find((x) => x.id === method);
+    $("vOk").disabled = !m || (m.photo && !photo) || (m.person && !$("vName").value.trim());
+  };
+  $("vM").onclick = (e) => {
+    const b = e.target.closest("[data-m]"); if (!b) return;
+    method = b.dataset.m;
+    [...$("vM").children].forEach((x) => x.classList.toggle("sel", x === b));
+    const m = RESOLVE_METHODS.find((x) => x.id === method);
+    $("vPhoto").classList.toggle("hidden", !m.photo);
+    $("vPerson").classList.toggle("hidden", !m.person);
+    check();
+  };
+  $("vName").oninput = check;
+  $("vFile").onchange = async () => {
+    const f = $("vFile").files[0]; if (!f) return;
+    try { photo = await shrinkPhoto(f); $("vPrev").src = photo; $("vPrev").classList.remove("hidden"); }
+    catch { $("vErr").textContent = "照片讀取失敗"; }
+    check();
+  };
+  $("vBack").onclick = () => openDetail(r);
+  $("vOk").onclick = async () => {
+    const m = RESOLVE_METHODS.find((x) => x.id === method);
+    $("vOk").disabled = true; $("vOk").textContent = "送出中…";
+    try {
+      const upd = await api.resolve(r.id, { method, photo: m.photo ? photo : "",
+        person: m.person ? $("vName").value.trim() : "", personRole: m.person ? $("vRole").value : "" });
+      if (upd) Object.assign(r, upd);
+      track("resolve");
+      toast(`已標記改善（+${POINTS.resolve}）`, "#16a34a");
+      openDetail(r);
+      refreshReports();
+    } catch (err) { $("vErr").textContent = err.message; $("vOk").disabled = false; $("vOk").textContent = "送出"; }
+  };
 }
 
 // ---------- 悄悄話（只有管理者看得到）----------
@@ -879,10 +1389,14 @@ function devHooks() {
       const a = (i / CATEGORIES.length) * Math.PI * 2;
       const ll = S.geo.toLatLon(S.player.x + Math.cos(a) * (40 + i * 12), S.player.y + Math.sin(a) * (40 + i * 12));
       const xy = S.geo.toXY(ll.lat, ll.lon), g = guessAddress(xy.x, xy.y);
-      return { id: "D" + i, created: new Date(now - i * 7200000).toISOString(), at: new Date(now - i * 7200000 - 1800000).toISOString(),
-        freq: FREQ_OPTIONS[i % FREQ_OPTIONS.length].id, cat: c.id, lat: ll.lat, lon: ll.lon,
+      const created = new Date(now - i * 7200000).toISOString();
+      return { id: "D" + i, created, lastAt: i === 2 ? new Date(now - 600000).toISOString() : created,
+        at: new Date(now - i * 7200000 - 1800000).toISOString(),
+        freq: FREQ_OPTIONS[i % FREQ_OPTIONS.length].id, cat: c.id, lat: ll.lat, lon: ll.lon, village: villageAt(xy.x, xy.y),
         road: g.road, lane: g.lane, alley: g.alley, no: i % 3 ? String(10 + i) : "", sub: i % 2 ? "2" : "", floor: i % 3 ? String(i) : "",
-        metoo: i % 4, called: i % 2, resolved: i === 6 ? 2 : 0 };
+        metoo: i % 4, watch: i % 3, merged: i % 2, called: i % 2, channels: i % 2 ? ["1999"] : [],
+        resolvedAt: i === 6 || i === 2 ? new Date(now - i * 7200000 + 3600000).toISOString() : "",
+        method: i === 6 ? "口頭宣導" : i === 2 ? "照片證明" : "", person: i === 6 ? "王先生" : "", personRole: i === 6 ? "管委會" : "", hasProof: i === 2 };
     });
     localStorage.setItem("cw_reports_v1", JSON.stringify(sample));
   }
@@ -896,5 +1410,6 @@ function devHooks() {
 }
 
 window.__cw = S; // 方便除錯 / 測試
-window.__cwt = { unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail, visibleReports };
+window.__cwt = { unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
+  visibleReports, villageAt, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams };
 init();

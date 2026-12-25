@@ -12,8 +12,9 @@ export const POI_STYLE = {
   school: { color: "#2563eb", name: "學校", key: true },
   clinic: { color: "#dc2626", name: "醫療（醫院、診所、藥局）", key: true },
   care: { color: "#ec4899", name: "愛心商店（便利商店）", key: true },
-  police: { color: "#1e3a8a", name: "警察", key: true },
-  community: { color: "#16a34a", name: "里辦公處、活動中心", key: true },
+  police: { color: "#1e3a8a", name: "派出所", key: true, always: true },
+  chief: { color: "#0f766e", name: "里長辦公處", key: true, always: true, ch: "里" },
+  community: { color: "#16a34a", name: "活動中心", key: true },
   temple: { color: "#b45309", name: "廟宇", ch: "廟" },
   market: { color: "#ea580c", name: "市場", ch: "市" },
   store: { color: "#64748b", name: "超市", ch: "超" },
@@ -27,7 +28,7 @@ export const POI_STYLE = {
 export function poiShown(p, s) {
   const st = POI_STYLE[p.k];
   if (!st) return false;
-  return st.key ? s >= 1.1 : st.minor ? s >= 4 : s >= 2.6;
+  return st.always || (st.key ? s >= 1.1 : st.minor ? s >= 4 : s >= 2.6);
 }
 
 export function drawPoiIcon(ctx, k, x, y, r = 9) {
@@ -84,10 +85,10 @@ export class MapRenderer {
   }
 
   resize() {
-    const r = this.canvas.getBoundingClientRect();
-    this.w = r.width; this.h = r.height;
-    this.canvas.width = Math.round(r.width * this.dpr);
-    this.canvas.height = Math.round(r.height * this.dpr);
+    // offsetWidth：不受 CSS 透視變形影響
+    this.w = this.canvas.offsetWidth; this.h = this.canvas.offsetHeight;
+    this.canvas.width = Math.round(this.w * this.dpr);
+    this.canvas.height = Math.round(this.h * this.dpr);
   }
 
   buildLabels() {
@@ -105,31 +106,43 @@ export class MapRenderer {
     });
   }
 
-  // cam: {x, y, scale(px/m), anchorY(0..1)}
+  // cam: {x, y, scale(px/m), anchorY(0..1), rot(弧度，地圖旋轉；0 = 上方指北)}
+  // 螢幕 = R(rot)·(世界 − 相機)·scale + (寬/2, 高·anchorY)
   view(cam) {
-    const s = cam.scale;
-    const ox = this.w / 2 - cam.x * s, oy = this.h * cam.anchorY - cam.y * s;
-    return { s, ox, oy, x0: -ox / s - 20, y0: -oy / s - 60, x1: (this.w - ox) / s + 20, y1: (this.h - oy) / s + 20 };
+    const s = cam.scale, rot = cam.rot || 0, cos = Math.cos(rot), sin = Math.sin(rot);
+    const cx = this.w / 2, cy = this.h * cam.anchorY;
+    const v = { s, cos, sin, cam, cx, cy };
+    const corners = [[0, 0], [this.w, 0], [0, this.h], [this.w, this.h]].map(([a, b]) => this.toWorldV(v, a, b));
+    const m = 30 + 40 / Math.max(s, 0.5);
+    v.x0 = Math.min(...corners.map((p) => p.x)) - m; v.x1 = Math.max(...corners.map((p) => p.x)) + m;
+    v.y0 = Math.min(...corners.map((p) => p.y)) - m; v.y1 = Math.max(...corners.map((p) => p.y)) + m;
+    return v;
   }
 
-  toScreen(cam, x, y) {
-    const v = this.view(cam);
-    return { x: x * v.s + v.ox, y: y * v.s + v.oy };
+  toScreenV(v, x, y) {
+    const dx = x - v.cam.x, dy = y - v.cam.y;
+    return { x: v.s * (v.cos * dx - v.sin * dy) + v.cx, y: v.s * (v.sin * dx + v.cos * dy) + v.cy };
   }
 
-  toWorld(cam, sx, sy) {
-    const v = this.view(cam);
-    return { x: (sx - v.ox) / v.s, y: (sy - v.oy) / v.s };
+  toWorldV(v, sx, sy) {
+    const ux = (sx - v.cx) / v.s, uy = (sy - v.cy) / v.s;
+    return { x: v.cam.x + v.cos * ux + v.sin * uy, y: v.cam.y - v.sin * ux + v.cos * uy };
   }
 
-  draw(cam, state) {
+  toScreen(cam, x, y) { return this.toScreenV(this.view(cam), x, y); }
+  toWorld(cam, sx, sy) { return this.toWorldV(this.view(cam), sx, sy); }
+
+  draw(cam, state = {}) {
     const { ctx } = this;
     const v = this.view(cam);
     const vis = (o) => !(o.bb[2] < v.x0 || o.bb[0] > v.x1 || o.bb[3] < v.y0 || o.bb[1] > v.y1);
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.fillStyle = "#efece3";
     ctx.fillRect(0, 0, this.w, this.h);
-    ctx.setTransform(this.dpr * v.s, 0, 0, this.dpr * v.s, this.dpr * v.ox, this.dpr * v.oy);
+    {
+      const d = this.dpr, a = v.s * v.cos, b = v.s * v.sin, o = this.toScreenV(v, 0, 0);
+      ctx.setTransform(d * a, d * b, -d * b, d * a, d * o.x, d * o.y);
+    }
     const px = 1 / v.s;  // 1 螢幕像素 = px 公尺
 
     const path = (pts, close) => {
@@ -196,38 +209,48 @@ export class MapRenderer {
     ctx.strokeStyle = "#2563eb"; ctx.lineWidth = px * 3; ctx.setLineDash([px * 10, px * 6]);
     path(b, true); ctx.stroke(); ctx.setLineDash([]);
 
-    // 建物（tilt 時長出牆面）
-    const tilt = state.tilt;
-    for (const bd of this.map.buildings) {
-      if (!vis(bd)) continue;
+    // 建物（傾斜時長出牆面，牆面朝螢幕上方長）
+    const deg = state.tiltDeg || 0;
+    const k = deg > 0.5 ? 0.6 * Math.tan((deg * Math.PI) / 180) : 0;
+    const ux = -v.sin, uy = -v.cos;                 // 螢幕「上」在世界座標的方向
+    let blds = this.map.buildings.filter(vis);
+    if (k) {
+      const depth = (o) => { let m = -Infinity; for (const [x, y] of o.pts) m = Math.max(m, v.sin * x + v.cos * y); return m; };
+      blds = blds.map((o) => [depth(o), o]).sort((a, b) => a[0] - b[0]).map((e) => e[1]);
+    }
+    for (const bd of blds) {
       const hM = Math.min(bd.lv || 4, 8) * 3;      // 公尺
-      const lift = hM * 0.45 * tilt;                // 往螢幕上方位移
+      const lift = hM * k;
       if (lift > 0.3) {
+        const lx = ux * lift, ly = uy * lift;
         ctx.fillStyle = "#a89c88";
         const p = bd.pts;
         for (let i = 0; i < p.length - 1; i++) {
           ctx.beginPath();
           ctx.moveTo(p[i][0], p[i][1]); ctx.lineTo(p[i + 1][0], p[i + 1][1]);
-          ctx.lineTo(p[i + 1][0], p[i + 1][1] - lift); ctx.lineTo(p[i][0], p[i][1] - lift);
+          ctx.lineTo(p[i + 1][0] + lx, p[i + 1][1] + ly); ctx.lineTo(p[i][0] + lx, p[i][1] + ly);
           ctx.closePath(); ctx.fill();
         }
-        ctx.save(); ctx.translate(0, -lift);
+        ctx.save(); ctx.translate(lx, ly);
       }
       ctx.fillStyle = "#cdbfa8"; ctx.strokeStyle = "#a3957f"; ctx.lineWidth = px;
       path(bd.pts, true); ctx.fill(); ctx.stroke();
       if (lift > 0.3) ctx.restore();
     }
 
-    // 騎樓柱子（tilt 時）
-    if (tilt > 0.05) {
-      ctx.fillStyle = `rgba(120,96,70,${0.8 * tilt})`;
+    // 騎樓柱子（傾斜時）
+    if (k > 0.03) {
+      const ph = 3.2 * k / 0.44;
+      ctx.strokeStyle = `rgba(120,96,70,${Math.min(0.8, k * 1.8)})`; ctx.lineWidth = 0.7; ctx.lineCap = "butt";
       for (const a of this.map.arcades) {
         if (!vis(a)) continue;
         const L = polyLength(a.pts);
+        ctx.beginPath();
         for (let t = 0; t < L; t += 5) {
           const p = pointAlong(a.pts, t);
-          ctx.fillRect(p.x - 0.35, p.y - 3.2 * tilt, 0.7, 3.2 * tilt);
+          ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + ux * ph, p.y + uy * ph);
         }
+        ctx.stroke();
       }
     }
 
@@ -238,24 +261,28 @@ export class MapRenderer {
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
       for (const l of this.labels) {
         if (!l.main && v.s < 2) continue;
-        const sx = l.x * v.s + v.ox, sy = l.y * v.s + v.oy;
+        const { x: sx, y: sy } = this.toScreenV(v, l.x, l.y);
         if (sx < -80 || sx > this.w + 80 || sy < -20 || sy > this.h + 20) continue;
-        ctx.save(); ctx.translate(sx, sy); ctx.rotate(l.ang);
+        let ang = l.ang + (cam.rot || 0);
+        while (ang > Math.PI / 2) ang -= Math.PI;
+        while (ang < -Math.PI / 2) ang += Math.PI;
+        ctx.save(); ctx.translate(sx, sy); ctx.rotate(ang);
         ctx.lineWidth = 3; ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.strokeText(l.n, 0, 0);
         ctx.fillStyle = "#5b5345"; ctx.fillText(l.n, 0, 0);
         ctx.restore();
       }
     }
-    // 地標圖示：一般地標先畫，重要地標畫在上面
+    // 地標圖示：一般地標先畫，重要地標畫在上面，里長辦公處與派出所最上面
+    const rank = (p) => (POI_STYLE[p.k]?.always ? 2 : POI_STYLE[p.k]?.key ? 1 : 0);
     const pois = this.map.pois.filter((p) => poiShown(p, v.s))
-      .sort((a, b) => (POI_STYLE[a.k]?.key ? 1 : 0) - (POI_STYLE[b.k]?.key ? 1 : 0));
+      .sort((a, b) => rank(a) - rank(b));
     ctx.font = `11px "Cubic11", system-ui, sans-serif`;
     for (const p of pois) {
-      const sx = p.x * v.s + v.ox, sy = p.y * v.s + v.oy;
+      const { x: sx, y: sy } = this.toScreenV(v, p.x, p.y);
       if (sx < -20 || sx > this.w + 20 || sy < -20 || sy > this.h + 20) continue;
-      const key = POI_STYLE[p.k]?.key;
-      drawPoiIcon(ctx, p.k, sx, sy, key ? 9 : 7);
-      if ((key && v.s >= 2.6) || v.s >= 5) {
+      const st = POI_STYLE[p.k], key = st?.key;
+      drawPoiIcon(ctx, p.k, sx, sy, st?.always ? 11 : key ? 9 : 7);
+      if (st?.always || (key && v.s >= 2.6) || v.s >= 5) {
         ctx.textAlign = "left"; ctx.textBaseline = "middle";
         ctx.lineWidth = 3; ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.strokeText(p.n, sx + 12, sy);
         ctx.fillStyle = "#3f3a30"; ctx.fillText(p.n, sx + 12, sy);

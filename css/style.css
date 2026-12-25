@@ -15,8 +15,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #efece3; col
 button { font-family: inherit; color: inherit; cursor: pointer; }
 .hidden { display: none !important; }
 
-#viewport { position: fixed; inset: 0; overflow: hidden; perspective: none; }
-#stage { position: absolute; inset: 0; will-change: transform; }
+#viewport { position: fixed; inset: 0; overflow: hidden; perspective: none; background: linear-gradient(#a9cdee, #d6e6f4 45%, #efece3); }
+#stage { position: absolute; left: 0; top: 0; width: 100%; height: 100%; will-change: transform; }
 #map { width: 100%; height: 100%; display: block; touch-action: none; }
 
 #topbar {
@@ -124,3 +124,46 @@ select, input[type=datetime-local] { font: inherit; font-size: 15px; padding: 8p
 .addr label { display: flex; align-items: center; gap: 3px; }
 .addr input { width: 54px; font: inherit; font-size: 15px; padding: 7px 6px; border: 1px solid var(--line); border-radius: 8px; text-align: center; }
 #rAt { flex: 1; min-width: 0; }
+
+#btnView {
+  position: fixed; z-index: 5; right: 10px; top: calc(env(safe-area-inset-top) + 98px);
+  width: 62px; height: 58px; border-radius: 12px; border: 2px solid var(--ink); background: var(--paper);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  font-size: 10px; box-shadow: 0 2px 6px rgba(0,0,0,0.2); padding: 0;
+}
+#btnView.on { background: #2b2d42; color: #fff; }
+#needle { width: 0; height: 0; border-left: 7px solid transparent; border-right: 7px solid transparent; border-bottom: 18px solid #dc2626; position: relative; }
+#needle::after { content: ""; position: absolute; left: -7px; top: 18px; border-left: 7px solid transparent; border-right: 7px solid transparent; border-top: 10px solid #94a3b8; }
+#btnView #needle { margin-bottom: 8px; }
+#levelUp {
+  position: fixed; z-index: 7; left: 50%; top: 34%; transform: translateX(-50%);
+  background: linear-gradient(#fde68a, #f59e0b); color: #3b2604; border: 3px solid #fff; border-radius: 16px;
+  padding: 10px 22px; font-size: 22px; text-align: center; box-shadow: 0 6px 20px rgba(0,0,0,0.3);
+  animation: lvl 2.6s ease-out forwards; pointer-events: none; white-space: nowrap;
+}
+#levelUp small { display: block; font-size: 13px; letter-spacing: 4px; }
+@keyframes lvl { 0% { transform: translateX(-50%) scale(0.4); opacity: 0; } 12% { transform: translateX(-50%) scale(1.12); opacity: 1; }
+  20% { transform: translateX(-50%) scale(1); } 80% { opacity: 1; } 100% { opacity: 0; transform: translateX(-50%) translateY(-30px); } }
+.tag { font-size: 11px; padding: 2px 7px; border-radius: 10px; background: #e0e7ff; color: #3730a3; }
+.tag.done { background: #e2e8f0; color: #475569; }
+.tag.alarm { background: #fee2e2; color: #b91c1c; }
+.box { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; margin: 8px 0; font-size: 13px; line-height: 1.6; }
+.box b { font-weight: normal; color: var(--ink); }
+.stats button { font-size: 12px; }
+.level { display: flex; gap: 12px; align-items: center; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.level .lv { width: 52px; height: 52px; border-radius: 12px; background: #2b2d42; color: #facc15; display: flex; align-items: center; justify-content: center; font-size: 17px; }
+.level b { font-weight: normal; font-size: 16px; }
+.xp { height: 9px; border-radius: 5px; background: #e9e3d6; overflow: hidden; margin: 5px 0 3px; }
+.xp i { display: block; height: 100%; background: linear-gradient(90deg, #f59e0b, #facc15); }
+.levels { display: flex; flex-wrap: wrap; gap: 6px; }
+.levels span { font-size: 12px; padding: 3px 8px; border-radius: 10px; border: 1px solid var(--line); color: #8a8170; }
+.levels span.past { color: var(--ink); }
+.levels span.sel { background: #2b2d42; color: #facc15; border-color: #2b2d42; }
+.btn.safe { background: #16a34a; margin-top: 4px; }
+.btn.danger { background: #fff; color: #b91c1c; border: 1px solid #fca5a5; }
+.btn.file { display: inline-block; position: relative; overflow: hidden; }
+.btn.file input { position: absolute; inset: 0; opacity: 0; }
+#vPrev { display: block; max-width: 100%; max-height: 180px; border-radius: 8px; margin-top: 8px; }
+#vName { font: inherit; font-size: 15px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+#sheet h2 canvas { flex: none; }
+#hills { position: absolute; left: 0; width: 100%; height: 70px; pointer-events: none; }

@@ -4,9 +4,9 @@ export const API_URL = "https://script.google.com/macros/s/AKfycby2SSUa87Pj5Trgn
 
 export const APP_TITLE = "忠孝里巡守地圖";
 
-// 里長 / 管委會：填了才會出現在解決方法裡。
+// 管委會：填了才會出現在處理方式裡。
+// 里長與派出所依回報位置自動帶入（資料在 data/villages.json，由 tools/build_villages.py 產生）。
 export const LOCAL_CONTACTS = {
-  chief: { label: "忠孝里長", tel: "" },
   committee: { label: "社區管委會", tel: "" },
 };
 
@@ -37,7 +37,7 @@ export const CATEGORIES = [
       { label: "新北市民專線（環保局）", tel: "1999" },
       { label: "環境部公害陳情專線", tel: "0800066666" },
       { label: "夜間喧嘩報案", tel: "110" },
-      { local: "committee" },
+      { local: "police" }, { local: "committee" },
     ],
   },
   {
@@ -54,7 +54,7 @@ export const CATEGORIES = [
     actions: [
       { label: "新北市民專線", tel: "1999" },
       { label: "妨礙交通報案", tel: "110" },
-      { local: "chief" },
+      { local: "chief" }, { local: "police" },
     ],
   },
   {
@@ -64,6 +64,7 @@ export const CATEGORIES = [
       { label: "緊急報案", tel: "110" },
       { label: "汐止分局", tel: "0226412610" },
       { label: "新北市警察局報案專線", tel: "0280725454" },
+      { local: "police" }, { local: "chief" },
     ],
   },
   {
@@ -73,6 +74,7 @@ export const CATEGORIES = [
       { label: "交通違規檢舉系統", url: "https://tvrs.ntpd.gov.tw/" },
       { label: "妨礙通行報案", tel: "110" },
       { label: "新北市民專線", tel: "1999" },
+      { local: "police" },
     ],
   },
   {
@@ -100,6 +102,17 @@ export const FREQ_OPTIONS = [
   { id: "weekly", name: "每週數次" },
   { id: "daily", name: "幾乎每天" },
 ];
+
+// 通報管道（按「我已通報」時選）
+export const CALL_CHANNELS = ["里長", "1999", "110", "派出所", "線上檢舉", "其他"];
+
+// 改善方式：照片證明、正式文件要附照片；口頭宣導要有負責人
+export const RESOLVE_METHODS = [
+  { id: "photo", name: "照片證明", photo: true },
+  { id: "doc", name: "正式文件", photo: true },
+  { id: "talk", name: "口頭宣導", person: true },
+];
+export const PERSON_ROLES = ["里長", "里幹事", "管委會", "警察", "店家", "居民", "其他"];
 
 // 角色（扮演居民）。每個角色有外觀與每日任務。
 export const ROLES = [
@@ -149,4 +162,5 @@ export const ROLES = [
 
 export const NEAR_ALERT_M = 30;      // 靠近回報點多少公尺內提醒
 export const ARCADE_ENTER_M = 4.5;   // 距騎樓中心線多少公尺內算「進入」
-export const RESOLVE_VOTES = 2;      // 幾人按「已改善」後淡化
+export const MERGE_M = 5;            // 同類別幾公尺內的回報整併成同一件
+export const CANCEL_HOURS = 24;      // 回報後幾小時內本人可取消

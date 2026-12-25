@@ -1,11 +1,14 @@
 // 資料存取：有 API_URL 就連 Google Apps Script；沒有就存在本機 (localStorage)。
-import { API_URL as CONFIG_URL } from "./config.js";
+// 單機模式的規則與後台相同：5 公尺內同類別整併、本人 24 小時內可取消。
+import { API_URL as CONFIG_URL, MERGE_M, CANCEL_HOURS } from "./config.js";
 
 // 網址加 ?test 時用單機模式（試玩不會寫進試算表）
 const API_URL = new URLSearchParams(location.search).has("test") ? "" : CONFIG_URL;
 
 const LOCAL_KEY = "cw_reports_v1";
 const VOTE_KEY = "cw_votes_v1";
+const MINE_KEY = "cw_mine_v1";
+const CANCEL_MS = CANCEL_HOURS * 3600000;
 
 // 每支手機一個固定的隨機 ID（例：ZX-7K3Q9P）。回報、確認、悄悄話都用它記錄。
 const ID_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // 去掉易混淆的 0/O/1/I
@@ -22,20 +25,30 @@ export function anonId() {
 
 export const isOnline = () => Boolean(API_URL);
 
-function readLocal() {
-  try { return JSON.parse(localStorage.getItem(LOCAL_KEY) || "[]"); } catch { return []; }
-}
-function writeLocal(list) { localStorage.setItem(LOCAL_KEY, JSON.stringify(list)); }
+const readJson = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || "null") ?? d; } catch { return d; } };
+const readLocal = () => readJson(LOCAL_KEY, []);
+const writeLocal = (list) => localStorage.setItem(LOCAL_KEY, JSON.stringify(list));
 
-export function myVotes() {
-  try { return JSON.parse(localStorage.getItem(VOTE_KEY) || "{}"); } catch { return {}; }
-}
+export const myVotes = () => readJson(VOTE_KEY, {});
 function saveVote(id, action) {
   const v = myVotes();
   v[`${id}:${action}`] = 1;
   localStorage.setItem(VOTE_KEY, JSON.stringify(v));
 }
 export const hasVoted = (id, action) => Boolean(myVotes()[`${id}:${action}`]);
+
+// 我的回報（含被整併進別人回報的那一份），用來判斷能不能取消
+export const myReports = () => readJson(MINE_KEY, []);
+function saveMine(id, kind) {
+  const list = myReports().filter((m) => Date.now() - new Date(m.time).getTime() < 7 * 86400000);
+  list.push({ id, kind, time: new Date().toISOString() });
+  localStorage.setItem(MINE_KEY, JSON.stringify(list));
+}
+function dropMine(id) { localStorage.setItem(MINE_KEY, JSON.stringify(myReports().filter((m) => m.id !== id))); }
+export function myEntry(id) {
+  const m = myReports().filter((x) => x.id === id).pop();
+  return m && Date.now() - new Date(m.time).getTime() < CANCEL_MS ? m : null;
+}
 
 async function post(body) {
   // text/plain 避免 CORS 預檢，Apps Script 可直接讀 e.postData.contents
@@ -46,50 +59,117 @@ async function post(body) {
 }
 
 export async function listReports() {
-  if (!API_URL) return readLocal();
+  if (!API_URL) return readLocal().filter((r) => !r.cancelled);
   const res = await fetch(`${API_URL}?action=list&t=${Date.now()}`);
   const data = await res.json();
   if (!data.ok) throw new Error(data.error || "讀取失敗");
   return data.reports;
 }
 
+const distM = (a, b) => Math.hypot((a.lat - b.lat) * 110574, (a.lon - b.lon) * 100838);
+
+// 回傳 { report, merged }
 export async function addReport(r) {
-  const fields = ["cat", "at", "freq", "lat", "lon", "road", "lane", "alley", "no", "sub", "floor"];
+  const fields = ["cat", "at", "freq", "lat", "lon", "road", "lane", "alley", "no", "sub", "floor", "village"];
   const clean = Object.fromEntries(fields.map((k) => [k, r[k] ?? ""]));
-  const body = { action: "report", anon: anonId(), ...clean };
   if (!API_URL) {
     const list = readLocal();
-    const item = { id: "L" + Date.now().toString(36), created: new Date().toISOString(), metoo: 0, resolved: 0, called: 0, ...clean };
+    const now = new Date().toISOString();
+    let best = null, bd = MERGE_M;
+    for (const o of list) {
+      if (o.cat !== clean.cat || o.cancelled) continue;
+      const d = distM(o, clean);
+      if (d <= bd) { bd = d; best = o; }
+    }
+    if (best) {
+      if (myEntry(best.id)) throw new Error("這裡你 24 小時內已回報過");
+      best.merged = (best.merged || 0) + 1;
+      best.lastAt = now;
+      if (new Date(clean.at) > new Date(best.at || 0)) { best.at = clean.at; best.freq = clean.freq; }
+      writeLocal(list);
+      saveMine(best.id, "merge");
+      return { report: best, merged: true };
+    }
+    const item = { id: "L" + Date.now().toString(36), created: now, lastAt: now, metoo: 0, called: 0, watch: 0, merged: 0,
+      channels: [], resolvedAt: "", method: "", person: "", personRole: "", hasProof: false, ...clean };
     list.push(item);
     writeLocal(list);
-    return item;
+    saveMine(item.id, "own");
+    return { report: item, merged: false };
   }
-  const data = await post(body);
-  return data.report;
+  const data = await post({ action: "report", anon: anonId(), ...clean });
+  saveMine(data.report.id, data.merged ? "merge" : "own");
+  return { report: data.report, merged: data.merged };
 }
 
-// action: metoo | resolved | called
-export async function vote(id, action) {
+// action: metoo | watch | called（called 要帶通報管道）
+export async function vote(id, action, channel = "") {
   if (hasVoted(id, action)) return null;
   if (!API_URL) {
     const list = readLocal();
     const item = list.find((x) => x.id === id);
-    if (item) { item[action] = (item[action] || 0) + 1; writeLocal(list); }
+    if (item) {
+      if (action !== "called" && myReports().some((m) => m.id === id && m.kind === "own")) throw new Error("不能確認自己的回報");
+      item[action] = (item[action] || 0) + 1;
+      if (action === "metoo") item.lastAt = new Date().toISOString();
+      if (action === "called") item.channels = [...(item.channels || []), channel];
+      writeLocal(list);
+    }
     saveVote(id, action);
     return item;
   }
-  const data = await post({ action: "vote", id, kind: action, anon: anonId() });
+  const data = await post({ action: "vote", id, kind: action, channel, anon: anonId() });
   saveVote(id, action);
   return data.report;
+}
+
+// 已改善：method = photo | doc | talk；photo 為 dataURL（已縮圖）
+export async function resolve(id, { method, person = "", personRole = "", photo = "" }) {
+  if (!API_URL) {
+    const list = readLocal();
+    const item = list.find((x) => x.id === id);
+    if (!item) throw new Error("找不到這筆回報");
+    const names = { photo: "照片證明", doc: "正式文件", talk: "口頭宣導" };
+    Object.assign(item, { resolvedAt: new Date().toISOString(), method: names[method], person, personRole, hasProof: Boolean(photo) });
+    writeLocal(list);
+    return item;
+  }
+  const data = await post({ action: "resolve", id, method, person, personRole, photo, anon: anonId() });
+  return data.report;
+}
+
+// 取消自己的回報（24 小時內）。回傳 { removed, report }
+export async function cancel(id) {
+  const mine = myEntry(id);
+  if (!mine) throw new Error("只能取消自己 24 小時內的回報");
+  if (!API_URL) {
+    const list = readLocal();
+    const item = list.find((x) => x.id === id);
+    if (!item) throw new Error("找不到這筆回報");
+    if (mine.kind === "own") {
+      if ((item.merged || 0) + (+item.metoo || 0) + (+item.watch || 0) > 0) throw new Error("已有其他人回報或確認，不能取消");
+      item.cancelled = new Date().toISOString();
+    } else item.merged = Math.max(0, (item.merged || 0) - 1);
+    writeLocal(list);
+    dropMine(id);
+    return { removed: mine.kind === "own", report: item };
+  }
+  const data = await post({ action: "cancel", id, anon: anonId() });
+  dropMine(id);
+  return data;
+}
+
+// 平安回報：這裡沒問題
+export async function reportSafe(p) {
+  if (API_URL) await post({ action: "safe", anon: anonId(), lat: p.lat, lon: p.lon, road: p.road || "", village: p.village || "" });
+  return true;
 }
 
 // ---------- 悄悄話：只送給管理者 ----------
 const WHISPER_KEY = "cw_whispers_v1";
 export const WHISPER_MAX = 300;
 
-export function myWhispers() {
-  try { return JSON.parse(localStorage.getItem(WHISPER_KEY) || "[]"); } catch { return []; }
-}
+export const myWhispers = () => readJson(WHISPER_KEY, []);
 
 export async function sendWhisper(text, about = null) {
   text = String(text || "").trim();

@@ -10,6 +10,10 @@
 </head>
 <body>
 <div id="viewport">
+  <svg id="hills" class="hidden" viewBox="0 0 400 60" preserveAspectRatio="none" aria-hidden="true">
+    <path d="M0 60 L0 34 Q30 14 62 26 Q92 6 128 22 Q160 30 186 16 Q220 0 258 20 Q290 30 318 14 Q352 4 400 26 L400 60Z" fill="#b7c7d6"/>
+    <path d="M0 60 L0 44 Q40 30 80 40 Q120 26 166 38 Q210 46 250 34 Q300 24 340 38 Q372 44 400 36 L400 60Z" fill="#9fb3c4"/>
+  </svg>
   <div id="stage"><canvas id="map"></canvas></div>
 </div>
 
@@ -24,7 +28,9 @@
 
 <nav id="legend"></nav>
 
+<button id="btnView" aria-label="切換視角"><span id="needle"></span><span id="viewLabel">指北</span></button>
 <div id="arcadeBanner" class="hidden"></div>
+<div id="levelUp" class="hidden"></div>
 <div id="pickHint" class="hidden">點地圖選位置 <button id="pickCancel">取消</button></div>
 <div id="toasts"></div>
 
