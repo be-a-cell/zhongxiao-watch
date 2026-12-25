@@ -45,6 +45,25 @@ function saveMine(id, kind) {
   localStorage.setItem(MINE_KEY, JSON.stringify(list));
 }
 function dropMine(id) { localStorage.setItem(MINE_KEY, JSON.stringify(myReports().filter((m) => m.id !== id))); }
+// 雜湊：sha256(玩家ID:回報id) 前 12 碼，與後台 ownerHash_ 相同
+export async function ownerHash(id) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${anonId()}:${id}`));
+  return [...new Uint8Array(buf).slice(0, 6)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// 換手機以外的情況（例如更新前回報的、清過暫存），用後台給的雜湊認回自己的回報
+export async function adoptMine(r) {
+  if (!r || myEntry(r.id) || !crypto.subtle) return;
+  const h = await ownerHash(r.id);
+  let kind = null, time = null;
+  if (r.owner && r.owner === h) { kind = "own"; time = r.created; }
+  else { const m = (r.mergers || []).filter((x) => x.h === h).pop(); if (m) { kind = "merge"; time = m.t; } }
+  if (!kind || Date.now() - new Date(time).getTime() >= CANCEL_MS) return;
+  const list = myReports().filter((m) => m.id !== r.id);
+  list.push({ id: r.id, kind, time });
+  localStorage.setItem(MINE_KEY, JSON.stringify(list));
+}
+
 export function myEntry(id) {
   const m = myReports().filter((x) => x.id === id).pop();
   return m && Date.now() - new Date(m.time).getTime() < CANCEL_MS ? m : null;

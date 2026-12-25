@@ -155,6 +155,7 @@ async function refreshReports() {
     const list = await api.listReports();
     const pending = S.reports.filter((r) => r.pending);
     S.reports = [...list.map((r) => ({ ...r, ...S.geo.toXY(+r.lat, +r.lon) })), ...pending];
+    if (api.isOnline()) await Promise.all(list.map((r) => api.adoptMine(r).catch(() => {})));
     buildLegend();
   } catch (e) {
     toast("讀取回報失敗：" + e.message);
@@ -1112,6 +1113,8 @@ function telRow(label, tel) {
   return `<a class="tel" href="tel:${esc(tel)}">${esc(label)}<b>${formatTel(tel)}</b></a>`;
 }
 
+const stepsHtml = (c) => c.steps ? `<ol class="steps">${c.steps.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>` : `<p>${esc(c.tips)}</p>`;
+
 // 處理方式：里長、派出所依回報位置帶入
 function contactRows(c, r) {
   const v = reportVillage(r);
@@ -1201,7 +1204,7 @@ function openDetail(r) {
     ${+r.called > 0 ? `<div class="box" id="dCalls"><b>通報紀錄</b>・${esc(channelText(r))}</div>` : ""}
     ${resolveText(r)}
     <h3>處理方式</h3>
-    <p>${esc(c.tips)}</p>
+    ${stepsHtml(c)}
     ${contactRows(c, r)}
     <div class="row" style="margin-top:10px">
       <button class="btn alt" id="dCopy">複製陳情內容</button>
@@ -1246,8 +1249,14 @@ function openDetail(r) {
   $("dWhisper").onclick = () => openWhisper(r);
   $("dGo").onclick = () => { S.route = { x: r.x, y: r.y }; S.follow = true; closeSheet(); };
   if ($("dCalls")) $("dCalls").onclick = () => openCallLog(r);
+  let armed = false;
   if (mine) $("dCancel").onclick = async () => {
-    if (!confirm(mine.kind === "own" ? "確定取消這筆回報？" : "確定撤回你的回報？")) return;
+    // 按兩次才取消（有些 App 內建瀏覽器會擋 confirm 視窗）
+    if (!armed) {
+      armed = true; $("dCancel").textContent = "再按一次確定";
+      setTimeout(() => { armed = false; if ($("dCancel")) $("dCancel").textContent = mine.kind === "own" ? "取消我的回報" : "撤回我的回報"; }, 4000);
+      return;
+    }
     $("dCancel").disabled = true; $("dCancel").textContent = "處理中…";
     try {
       const res = await api.cancel(r.id);
@@ -1267,7 +1276,8 @@ function openCall(r) {
     <p class="muted">${esc(placeText(r.x, r.y, r))}</p>
     <h3>透過哪個管道？</h3>
     <div class="row" id="cCh">${CALL_CHANNELS.map((ch) => `<button class="seg" data-ch="${esc(ch)}">${esc(label(ch))}</button>`).join("")}</div>
-    <h3>還沒打的話</h3>
+    <h3>還沒通報的話</h3>
+    ${stepsHtml(c)}
     ${contactRows(c, r)}
     <div class="err" id="cErr"></div>
     <button class="btn wide" id="cOk" disabled>送出</button>
