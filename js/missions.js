@@ -10,7 +10,7 @@ export const LEVELS = [
   { pts: 280, name: "巡守達人" },
   { pts: 450, name: "社區守護者" },
   { pts: 700, name: "街區英雄" },
-  { pts: 1000, name: "忠孝傳奇" },
+  { pts: 1000, name: "汐止傳奇" },
 ];
 export const POINTS = { login: 3, report: 5, safe: 2, confirm: 2, call: 3, resolve: 5, mission: 10 };
 
@@ -45,7 +45,7 @@ export function levelOf(points) {
 }
 export const titleFor = (points) => levelOf(points).name;
 
-// 計數鍵：login / report / report:light / safe / confirm / confirm:clutter / watch / walk / visit:樟樹國小 / arcade
+// 計數鍵：login / report / report:light / safe / confirm / confirm:clutter / watch / walk / visit:school / arcade
 function countFor(m, c) {
   switch (m.type) {
     case "login": return c.login || 0;

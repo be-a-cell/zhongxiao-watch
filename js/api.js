@@ -11,6 +11,7 @@ const MINE_KEY = "cw_mine_v1";
 const CANCEL_MS = CANCEL_HOURS * 3600000;
 
 // 每支手機一個固定的隨機 ID（例：ZX-7K3Q9P）。回報、確認、悄悄話都用它記錄。
+// 連結 Google 帳戶後，換手機登入同一帳戶會拿回同一個 ID。
 const ID_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // 去掉易混淆的 0/O/1/I
 export function anonId() {
   let id = localStorage.getItem("cw_pid");
@@ -77,9 +78,10 @@ async function post(body) {
   return data;
 }
 
-export async function listReports() {
+// days：手機要看幾天內的回報（後台分 30 / 90 / 365 天三種清單，越短越省流量）
+export async function listReports(days = 30) {
   if (!API_URL) return readLocal().filter((r) => !r.cancelled);
-  const res = await fetch(`${API_URL}?action=list&t=${Date.now()}`);
+  const res = await fetch(`${API_URL}?action=list&days=${days}&t=${Date.now()}`);
   const data = await res.json();
   if (!data.ok) throw new Error(data.error || "讀取失敗");
   return data.reports;
@@ -182,6 +184,46 @@ export async function cancel(id) {
 export async function reportSafe(p) {
   if (API_URL) await post({ action: "safe", anon: anonId(), lat: p.lat, lon: p.lon, road: p.road || "", village: p.village || "" });
   return true;
+}
+
+// ---------- Google 帳戶（可不連結）：備份玩家 ID、外觀與等級 ----------
+const LINK_KEY = "cw_link_v1";
+export const getLink = () => readJson(LINK_KEY, null);
+const setLink = (token) => localStorage.setItem(LINK_KEY, JSON.stringify({ token, at: new Date().toISOString() }));
+
+// idToken：Google 登入回傳的憑證。回傳 { created, anon, profile, progress }
+export async function linkGoogle(idToken, profile, progress) {
+  let d;
+  if (!API_URL) {   // 單機測試：模擬連結
+    d = { ok: true, created: true, anon: anonId(), profile, progress, token: "local" };
+  } else {
+    d = await post({ action: "link", idToken, anon: anonId(), profile, progress });
+  }
+  // 帳戶已有 ID：這支手機改用同一個 ID（之後的回報、取消都接得上）
+  if (/^ZX-[A-Z0-9]{6}$/.test(d.anon || "")) localStorage.setItem("cw_pid", d.anon);
+  setLink(d.token);
+  return d;
+}
+
+export async function syncAccount(profile, progress, keepalive = false) {
+  const link = getLink();
+  if (!link) return null;
+  if (!API_URL) { setLink(link.token); return null; }
+  const res = await fetch(API_URL, { method: "POST", keepalive, headers: { "Content-Type": "text/plain;charset=utf-8" },
+    body: JSON.stringify({ action: "sync", token: link.token, anon: anonId(), profile, progress }) });
+  const d = await res.json();
+  if (!d.ok) {
+    if (d.relink) localStorage.removeItem(LINK_KEY);
+    const e = new Error(d.error || "同步失敗"); e.relink = Boolean(d.relink); throw e;
+  }
+  setLink(link.token);
+  return d;
+}
+
+export async function unlinkAccount() {
+  const link = getLink();
+  localStorage.removeItem(LINK_KEY);
+  if (link && API_URL) await post({ action: "unlink", token: link.token, anon: anonId() });
 }
 
 // ---------- 悄悄話：只送給管理者 ----------

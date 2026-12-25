@@ -2,10 +2,20 @@
 // 部署 Google Apps Script 後，把網址貼到 API_URL；留空 = 單機模式（資料只存在本機）。
 export const API_URL = "https://script.google.com/macros/s/AKfycby2SSUa87Pj5Trgnbkj7k0mtwwq6JMxzQkVGWO1yKGjyZ9tdo0As5ofDfL3L5jrCs8H/exec";
 
-export const APP_TITLE = "忠孝里巡守地圖";
+export const APP_TITLE = "汐止巡守地圖";
+// 預設起點的里；網址加 ?v=樟樹里 可指定別的里（各里的 QR Code 用）
+export const HOME_VILLAGE = "忠孝里";
+
+// Google 登入用戶端 ID（連結帳戶備份等級與外觀用，見 docs/部署說明.md）；留空 = 不顯示連結按鈕
+// 要和 backend/Code.gs 的 GOOGLE_CLIENT_ID 一樣
+export const GOOGLE_CLIENT_ID = "";
+
+// 衣服顏色（另外可自訂）
+export const BODY_COLORS = ["#1f2937", "#f59e0b", "#2563eb", "#16a34a", "#a16207", "#dc2626",
+  "#7c3aed", "#db2777", "#0891b2", "#65a30d", "#ea580c", "#f8fafc"];
 
 // 管委會：填了才會出現在處理方式裡。
-// 里長與派出所依回報位置自動帶入（資料在 data/villages.json，由 tools/build_villages.py 產生）。
+// 里長與派出所依回報位置自動帶入（汐止區 50 里；派出所依汐止分局公告的轄區；資料在 data/villages.json）。
 export const LOCAL_CONTACTS = {
   committee: { label: "社區管委會", tel: "" },
 };
@@ -181,7 +191,7 @@ export const ROLES = [
   {
     id: "parent", name: "家長", head: "#f5d0a9", body: "#2563eb",
     missions: [
-      { id: "visitSchool", text: "走到樟樹國小附近", type: "visit", target: "樟樹國小", goal: 1 },
+      { id: "visitSchool", text: "走到任一所學校附近", type: "visit", target: "school", goal: 1 },
       { id: "light1", text: "檢查上學路的路燈並回報 1 件", type: "report", cat: "light", goal: 1 },
     ],
   },

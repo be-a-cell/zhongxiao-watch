@@ -1,5 +1,6 @@
-import { APP_TITLE, CATEGORIES, FREQ_OPTIONS, ROLES, LOCAL_CONTACTS, NEAR_ALERT_M, ARCADE_ENTER_M, CALL_CHANNELS, RESOLVE_METHODS, PERSON_ROLES, CANCEL_HOURS } from "./config.js";
-import { MapRenderer, POI_STYLE, poiShown, drawPoiIcon } from "./render.js";
+import { APP_TITLE, CATEGORIES, FREQ_OPTIONS, ROLES, LOCAL_CONTACTS, NEAR_ALERT_M, ARCADE_ENTER_M, CALL_CHANNELS, RESOLVE_METHODS, PERSON_ROLES, CANCEL_HOURS,
+  HOME_VILLAGE, GOOGLE_CLIENT_ID, BODY_COLORS } from "./config.js";
+import { MapRenderer, POI_STYLE, poiShown, drawPoiIcon, VEC_SCALE } from "./render.js";
 import { makeGeo, nearestArcade, polylineDist, pointInPoly, bbox, pointAlong, polyLength } from "./geo.js";
 import { drawSlime, drawBubble, roleIcon } from "./characters.js";
 import * as api from "./api.js";
@@ -28,7 +29,7 @@ const S = {
   reports: [], filters: { cats: new Set(CATEGORIES.map((c) => c.id)), days: 30, showResolved: true },
   pick: null, picking: false, moveTarget: null, route: null,
   joy: { x: 0, y: 0 }, keys: new Set(),
-  npcs: [], bubble: null, alerted: new Set(), walkAcc: 0, fx: null, pins: [],
+  npcs: [], bubble: null, alerted: new Set(), walkAcc: 0, fx: null, pins: [], curVil: "",
 };
 
 // ---------- 啟動 ----------
@@ -39,95 +40,112 @@ async function init() {
   const res = await fetch("data/map.json");
   S.map = await res.json();
   S.geo = makeGeo(S.map);
+  await loadVillages();
+  S.r = new MapRenderer($("map"), S.map, { villages: S.vilPolys, town: S.townRings });
+  S.r.onLoad = onChunkLoad;
+  S.r.addStatic("pois", S.placePois);
   try {
     const manual = await (await fetch("data/arcades_manual.json")).json();
-    for (const a of manual) S.map.arcades.push({ n: a.n || "騎樓", pts: a.pts || a.latlon.map(([lat, lon]) => toXYArr(lat, lon)), src: "manual" });
+    S.r.addStatic("arcades", manual.map((a) => ({ n: a.n || "騎樓", pts: a.pts || a.latlon.map(([lat, lon]) => toXYArr(lat, lon)), src: "manual" })));
   } catch { /* 沒有手動檔就略過 */ }
   try {
     const extra = await (await fetch("data/pois_manual.json")).json();
-    for (const p of extra) { const q = toXYArr(p.lat, p.lon); S.map.pois.push({ n: p.n, k: p.k, x: q[0], y: q[1] }); }
+    S.r.addStatic("pois", extra.map((p) => { const q = toXYArr(p.lat, p.lon); return { n: p.n, k: p.k, x: q[0], y: q[1] }; }));
   } catch { /* 沒有手動地標就略過 */ }
-  await loadVillages();
-  S.r = new MapRenderer($("map"), S.map);
   layoutStage();
   try {
     const em = await (await fetch("tiles/emap/index.json")).json();
     S.r.setBasemap(em, (lat, lon) => S.geo.toXY(lat, lon));
     S.map.attribution += "；" + em.attribution;
   } catch { /* 沒有底圖就只畫街道圖 */ }
-  for (const a of S.map.arcades) a.bb = a.bb || bbox(a.pts);
 
-  // 起點：里界中心附近的道路
-  const [x0, y0, x1, y1] = bbox(S.map.boundary);
-  S.player.x = S.cam.x = (x0 + x1) / 2 - 150;
-  S.player.y = S.cam.y = (y0 + y1) / 2 - 40;
+  // 起點：網址 ?v=樟樹里 指定的里，否則預設的里；放在里中心附近的道路上
+  const want = new URLSearchParams(location.search).get("v");
+  const start = S.vilPolys.find((v) => v.name === want) || S.vilPolys.find((v) => v.name === HOME_VILLAGE) || S.vilPolys[0];
+  const office = chiefPoi(start.name);
+  const p0 = office && villageAt(office.x, office.y) === start.name ? office : { x: start.lx, y: start.ly };
+  S.player.x = S.cam.x = p0.x;
+  S.player.y = S.cam.y = p0.y;
+  await S.r.loadArea(p0.x - 300, p0.y - 300, p0.x + 300, p0.y + 300, 0);
   snapStart();
 
   S.profile = JSON.parse(localStorage.getItem("cw_profile") || "null");
   S.progress = loadProgress();
-  devHooks();
+  await devHooks();
   buildLegend();
   bindInput();
   spawnNpcs();
+  updateVillage(true);
   updateWho();
   setMode("walk");
   window.addEventListener("resize", layoutStage);
-  if (!S.profile) openRolePicker(true);
+  if (!S.profile) openProfile(true);
   else track("login");
+  bindSync();
   await refreshReports();
   const h = location.hash.slice(1).split(",");
   if (h.includes("demo") && !api.isOnline()) {
     if (h.includes("detail") && S.reports[0]) openDetail(S.reports[0]);
     if (h.includes("report")) openReportForm();
     if (h.includes("missions")) openMissions();
+    if (h.includes("profile")) openProfile(false);
     if (h.includes("fp")) setView("fp");
   }
-  setInterval(() => { if (api.isOnline()) refreshReports(); }, 60000);
+  // 地圖資料每 2 分鐘更新一次（畫面在背景時不抓，省流量也減輕後台負擔）
+  setInterval(() => { if (api.isOnline() && document.visibilityState === "visible") refreshReports(); }, 120000);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && api.isOnline() && Date.now() - (S.lastRefresh || 0) > 60000) refreshReports(); });
   requestAnimationFrame(loop);
 }
 
 function toXYArr(lat, lon) { const p = S.geo.toXY(lat, lon); return [p.x, p.y]; }
 
+// 新分塊載入：路名候選要重算
+function onChunkLoad() { S._roads = null; }
+
 function snapStart() {
   // 找最接近目前起點的一條有名字的街道
   let best = null, bd = Infinity;
   for (const r of S.map.roads) {
-    if (!r.n || !["tertiary", "residential", "unclassified"].includes(r.k)) continue;
+    if (!r.n || !["tertiary", "residential", "unclassified", "secondary", "living_street"].includes(r.k)) continue;
     const d = polylineDist(S.player.x, S.player.y, r.pts);
     if (d < bd) { bd = d; best = r; }
   }
-  if (best) {
-    const p = pointAlong(best.pts, polyLength(best.pts) / 2);
-    S.player.x = S.cam.x = p.x; S.player.y = S.cam.y = p.y;
+  if (best && bd < 400) {
+    let q = null, qd = Infinity;
+    const L = polyLength(best.pts);
+    for (let t = 0; t <= L; t += 5) { const p = pointAlong(best.pts, t); const d = Math.hypot(p.x - S.player.x, p.y - S.player.y); if (d < qd) { qd = d; q = p; } }
+    S.player.x = S.cam.x = q.x; S.player.y = S.cam.y = q.y;
   }
 }
 
 // ---------- 村里、里長、派出所 ----------
 async function loadVillages() {
   try { S.vil = await (await fetch("data/villages.json")).json(); }
-  catch { S.vil = { polys: {}, chiefs: {}, police: [] }; }
+  catch { S.vil = { polys: {}, chiefs: {}, police: [], labels: {}, townRings: [] }; }
   // 村里界（官方）轉成地圖座標
   S.vilPolys = Object.entries(S.vil.polys || {}).map(([name, rings]) => {
     const xy = rings.map((ring) => ring.map(([lon, lat]) => toXYArr(lat, lon)));
-    return { name, rings: xy, bb: bbox(xy.flat()) };
+    const lab = S.vil.labels?.[name];
+    const [x0, y0, x1, y1] = bbox(xy.flat());
+    const c = lab ? S.geo.toXY(lab[1], lab[0]) : { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+    return { name, rings: xy, bb: [x0, y0, x1, y1], lx: c.x, ly: c.y };
   });
-  for (const [v, c] of Object.entries(S.vil.chiefs)) {
+  S.townRings = (S.vil.townRings || []).map((ring) => ring.map(([lon, lat]) => toXYArr(lat, lon)));
+  S.placePois = [];
+  for (const [v, c] of Object.entries(S.vil.chiefs || {})) {
     const p = S.geo.toXY(c.lat, c.lon);
-    const pin = { n: `${v}辦公處`, k: "chief", x: p.x, y: p.y, village: v };
     // 同一地址（區公所）只放一個圖示
-    const dup = S.map.pois.find((q) => q.k === "chief" && Math.hypot(q.x - p.x, q.y - p.y) < 3);
-    if (dup) { dup.n = "區公所（" + [dup.village, v].join("、") + "辦公處）"; dup.village += "、" + v; continue; }
-    S.map.pois.push(pin);
+    const dup = S.placePois.find((q) => q.k === "chief" && Math.hypot(q.x - p.x, q.y - p.y) < 3);
+    if (dup) { dup.villages.push(v); dup.n = `區公所（${dup.villages.length} 里辦公處）`; continue; }
+    S.placePois.push({ n: `${v}辦公處`, k: "chief", x: p.x, y: p.y, villages: [v] });
   }
-  for (const s of S.vil.police) {
+  for (const s of S.vil.police || []) {
     const p = S.geo.toXY(s.lat, s.lon);
-    S.map.pois.push({ n: s.n, k: "police", x: p.x, y: p.y, station: s });
+    S.placePois.push({ n: s.n, k: "police", x: p.x, y: p.y, station: s });
   }
-  // 畫面外也要指出方向：忠孝里辦公處、社后派出所
-  S.pins = S.map.pois.filter((p) => (p.k === "chief" && p.village === "忠孝里") || (p.k === "police" && p.n === "社后派出所"));
 }
 
-// 依位置判斷里別：內政部國土測繪中心村里界
+// 依位置判斷里別：內政部國土測繪中心村里界；汐止區外回傳 ""
 function villageAt(x, y) {
   for (const v of S.vilPolys || []) {
     const [x0, y0, x1, y1] = v.bb;
@@ -136,23 +154,42 @@ function villageAt(x, y) {
     for (const ring of v.rings) if (pointInPoly(x, y, ring)) inside = !inside;
     if (inside) return v.name;
   }
-  return pointInPoly(x, y, S.map.boundary) ? "忠孝里" : "";
+  return "";
 }
 const reportVillage = (r) => r.village || villageAt(r.x, r.y);
-function nearestPolice(x, y) {
+const chiefPoi = (v) => S.placePois.find((p) => p.k === "chief" && p.villages.includes(v));
+// 派出所：依汐止分局公告的轄區里別；查不到才用最近的
+function policeFor(v, x, y) {
+  const own = S.placePois.find((p) => p.k === "police" && (p.station.villages || []).includes(v));
+  if (own) return own;
   let best = null, bd = Infinity;
-  for (const p of S.map.pois) {
-    if (p.k !== "police" || !p.station) continue;
+  for (const p of S.placePois) {
+    if (p.k !== "police") continue;
     const d = Math.hypot(p.x - x, p.y - y);
     if (d < bd) { bd = d; best = p; }
   }
   return best;
 }
 
+// 走到別的里：標題、里界高亮、畫面邊緣的里辦公處與派出所跟著換
+function updateVillage(force) {
+  const v = villageAt(S.player.x, S.player.y);
+  if (v === S.curVil && !force) return;
+  const prev = S.curVil;
+  S.curVil = v;
+  S.r.highlight = v;
+  $("curVil").textContent = v ? `・${v}` : "・汐止區外";
+  for (const p of S.placePois) p.pin = false;
+  S.pins = v ? [chiefPoi(v), policeFor(v, S.player.x, S.player.y)].filter(Boolean) : [];
+  for (const p of S.pins) p.pin = true;
+  if (prev && v && !force) toast(`進入 ${v}`);
+}
+
 // ---------- 回報資料 ----------
 async function refreshReports() {
   try {
-    const list = await api.listReports();
+    const list = await api.listReports(S.filters.days);
+    S.lastRefresh = Date.now();
     const pending = S.reports.filter((r) => r.pending);
     S.reports = [...list.map((r) => ({ ...r, ...S.geo.toXY(+r.lat, +r.lon) })), ...pending];
     if (api.isOnline()) await Promise.all(list.map((r) => api.adoptMine(r).catch(() => {})));
@@ -180,13 +217,39 @@ const isAlarm = (r) => Boolean(r.resolvedAt) && lastOf(r) > new Date(r.resolvedA
 const isResolved = (r) => Boolean(r.resolvedAt) && !isAlarm(r);
 const people = (r) => 1 + (+r.merged || 0) + (+r.metoo || 0);
 
+// 畫面上要顯示的回報：資料或篩選有變動才重算（每 5 秒也重算一次，讓過期的淡出）
 function visibleReports() {
-  const since = Date.now() - S.filters.days * 86400000;
-  return S.reports.filter((r) => S.filters.cats.has(r.cat) && lastOf(r) >= since
+  const now = Date.now();
+  if (S.vis && !S.visDirty && now - S.visAt < 5000) return S.vis;
+  const since = now - S.filters.days * 86400000;
+  S.vis = S.reports.filter((r) => S.filters.cats.has(r.cat) && lastOf(r) >= since
     && (S.filters.showResolved || !isResolved(r)));
+  S.visDirty = false; S.visAt = now;
+  return S.vis;
+}
+
+// 縮小時把靠近的回報併成一個數字圈（每格約 40 像素）
+const CLUSTER_SCALE = 0.35;
+function clusters(V) {
+  const cell = 40, m = new Map();
+  for (const r of visibleReports()) {
+    const s = S.r.toScreenV(V, r.x, r.y);
+    if (s.x < -40 || s.y < -40 || s.x > S.r.w + 40 || s.y > S.r.h + 40) continue;
+    const k = Math.floor(s.x / cell) + "," + Math.floor(s.y / cell);
+    let g = m.get(k);
+    if (!g) m.set(k, (g = { x: 0, y: 0, n: 0, wx: 0, wy: 0, cats: {}, alarm: 0, list: [] }));
+    g.x += s.x; g.y += s.y; g.wx += r.x; g.wy += r.y; g.n++; g.list.push(r);
+    if (!isResolved(r)) g.cats[r.cat] = (g.cats[r.cat] || 0) + 1;
+    if (isAlarm(r)) g.alarm++;
+  }
+  return [...m.values()].map((g) => {
+    const top = Object.entries(g.cats).sort((a, b) => b[1] - a[1])[0];
+    return { ...g, x: g.x / g.n, y: g.y / g.n, wx: g.wx / g.n, wy: g.wy / g.n, color: g.alarm ? "#dc2626" : top ? CAT[top[0]].color : "#cbd5e1" };
+  });
 }
 
 function buildLegend() {
+  S.visDirty = true;
   const el = $("legend");
   el.innerHTML = "";
   const since = Date.now() - S.filters.days * 86400000;
@@ -217,7 +280,7 @@ function startGps() {
     const p = S.geo.toXY(pos.coords.latitude, pos.coords.longitude);
     const [w, h] = S.map.size;
     if (p.x < -200 || p.y < -200 || p.x > w + 200 || p.y > h + 200) {
-      if (first) { toast("目前不在忠孝里附近，先用步行模式逛逛"); setMode("walk"); }
+      if (first) { toast("目前不在汐止區，先用步行模式逛逛"); setMode("walk"); }
       first = false;
       return;
     }
@@ -309,7 +372,7 @@ function bindInput() {
   const ptrs = new Map();
   let moved = false, pinch0 = null;
   cv.addEventListener("pointerdown", (e) => {
-    cv.setPointerCapture(e.pointerId);
+    try { cv.setPointerCapture(e.pointerId); } catch { /* 合成事件或已放開 */ }
     ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY });
     moved = false;
     if (ptrs.size === 2) {
@@ -384,7 +447,7 @@ function bindInput() {
   $("sheetBack").onclick = closeSheet;
 }
 
-function setScale(s) { S.cam.scale = Math.max(0.5, Math.min(10, s)); }
+function setScale(s) { S.cam.scale = Math.max(0.03, Math.min(10, s)); }
 
 function onTap(sx, sy) {
   const w = screenToWorld(sx, sy);
@@ -399,9 +462,18 @@ function onTap(sx, sy) {
   }
   // 點到回報圓點或右上角的通報氣泡？（以未傾斜畫布座標比較）
   const p = unproject(sx, sy);
+  const V = S.r.view(S.cam);
+  if (S.cam.scale < CLUSTER_SCALE) {   // 縮小時：點數字圈 → 放大到那裡
+    const g = clusters(V).find((q) => Math.hypot(q.x - p.x, q.y - p.y) < 20);
+    if (g) {
+      if (g.n === 1) return openDetail(g.list[0]);
+      S.follow = false; S.cam.x = g.wx; S.cam.y = g.wy; setScale(Math.min(S.cam.scale * 3, 2.4));
+      return;
+    }
+  }
   let hit = null, hd = 22, bubble = false;
-  for (const r of visibleReports()) {
-    const s = S.r.toScreen(S.cam, r.x, r.y);
+  for (const r of S.cam.scale < CLUSTER_SCALE ? [] : visibleReports()) {
+    const s = S.r.toScreenV(V, r.x, r.y);
     const d = Math.hypot(s.x - p.x, s.y - p.y);
     if (d < hd) { hd = d; hit = r; bubble = false; }
     if (+r.called > 0) {
@@ -419,7 +491,7 @@ function onTap(sx, sy) {
   let poi = null, pd = 14;
   for (const q of S.map.pois) {
     if (!poiShown(q, S.cam.scale)) continue;
-    const s = S.r.toScreen(S.cam, q.x, q.y);
+    const s = S.r.toScreenV(V, q.x, q.y);
     const d = Math.hypot(s.x - p.x, s.y - p.y);
     if (d < pd) { pd = d; poi = q; }
   }
@@ -428,7 +500,7 @@ function onTap(sx, sy) {
     return toast(`${poi.n}・${POI_STYLE[poi.k]?.name || ""}`, POI_STYLE[poi.k]?.color);
   }
   for (const n of S.npcs) {
-    const s = S.r.toScreen(S.cam, n.x, n.y);
+    const s = S.r.toScreenV(V, n.x, n.y);
     if (Math.hypot(s.x - p.x, s.y - (p.y + 12)) < 20) { S.bubble = { npc: n, text: n.line(), until: performance.now() + 3200 }; return; }
   }
   if (S.mode === "walk") { S.moveTarget = w; S.follow = true; }
@@ -438,20 +510,29 @@ function onTap(sx, sy) {
 const NPC_LINES = [
   "早安！", "騎樓的機車又擋住了", "這段晚上有點暗", "樓下的狗一直叫", "看到菸蒂記得回報",
   "巡守隊辛苦了", "今天市場好多人", "孩子上學走這條比較安全", "我按了「我已關注」", "有事打 1999",
-  "里長辦公處在樟樹一路119巷", "今天這條路很平安", "升到巡守隊員了！",
+  "里長電話點里辦公處圖示就有", "今天這條路很平安", "升到巡守隊員了！",
 ];
+// 居民 NPC 在你附近的街上走；你走遠了，他們會換到你附近的街
+function nearRoads(x, y, R = 350) {
+  return S.map.roads.filter((r) => r.n && ["residential", "tertiary", "unclassified", "living_street"].includes(r.k)
+    && r.bb[2] > x - R && r.bb[0] < x + R && r.bb[3] > y - R && r.bb[1] < y + R && polyLength(r.pts) > 50);
+}
+function placeNpc(n, roads) {
+  const road = roads[Math.floor(Math.random() * roads.length)];
+  n.road = road; n.L = polyLength(road.pts); n.s = Math.random() * n.L;
+}
 function spawnNpcs() {
-  const roads = S.map.roads.filter((r) => r.n && ["residential", "tertiary", "unclassified", "living_street"].includes(r.k)
-    && polyLength(r.pts) > 50 && pointInPoly(r.pts[0][0], r.pts[0][1], S.map.boundary));
-  for (let i = 0; i < Math.min(9, roads.length); i++) {
-    const road = roads[(i * 7) % roads.length];
+  const roads = nearRoads(S.player.x, S.player.y);
+  if (!roads.length) return;
+  for (let i = 0; i < 9; i++) {
     const role = ROLES[i % ROLES.length];
-    const L = polyLength(road.pts);
-    S.npcs.push({
-      road, L, s: Math.random() * L, dir: Math.random() < 0.5 ? 1 : -1, speed: 1 + Math.random() * 0.6,
+    const n = {
+      dir: Math.random() < 0.5 ? 1 : -1, speed: 1 + Math.random() * 0.6,
       pause: 0, x: 0, y: 0, t: Math.random() * 3, head: role.head, body: role.body, facing: "down", moving: true,
       line: () => NPC_LINES[Math.floor(Math.random() * NPC_LINES.length)],
-    });
+    };
+    placeNpc(n, roads);
+    S.npcs.push(n);
   }
 }
 // 世界方向 → 螢幕上的面向
@@ -461,6 +542,9 @@ function facingOf(vx, vy) {
   return Math.abs(sx) > Math.abs(sy) ? (sx > 0 ? "right" : "left") : (sy > 0 ? "down" : "up");
 }
 function updateNpcs(dt) {
+  if (!S.npcs.length) { if (S.map.roads.length) spawnNpcs(); return; }
+  const far = S.npcs.filter((n) => Math.hypot(n.x - S.player.x, n.y - S.player.y) > 500);
+  if (far.length) { const roads = nearRoads(S.player.x, S.player.y); if (roads.length) for (const n of far) placeNpc(n, roads); }
   for (const n of S.npcs) {
     n.t += dt;
     if (n.pause > 0) { n.pause -= dt; n.moving = false; }
@@ -551,11 +635,15 @@ function update(dt, now) {
   if (Math.abs(S.tiltDeg - td) < 0.05) S.tiltDeg = td;
   S.cam.anchorY = (screenAnchor() * innerHeight - S.box.t) / S.r.h;
 
-  // 任務：到某地點
+  // 目前在哪一里（每 0.3 秒檢查一次）
+  S.vilT = (S.vilT || 0) + dt;
+  if (S.vilT > 0.3) { S.vilT = 0; updateVillage(); }
+
+  // 任務：到某地點（target = school：任一所學校）
   for (const m of missionsFor(S.profile?.role, S.progress)) {
     if (m.type !== "visit" || m.done) continue;
-    const poi = S.map.pois.find((p) => p.n === m.target);
-    if (poi && Math.hypot(poi.x - pl.x, poi.y - pl.y) < 60) track("visit", { target: m.target });
+    const list = m.target === "school" ? S.map.schools || [] : S.map.pois.filter((p) => p.n === m.target);
+    if (list.some((q) => Math.hypot(q.x - pl.x, q.y - pl.y) < 60)) track("visit", { target: m.target });
   }
 
   // 靠近回報點提醒
@@ -603,7 +691,8 @@ function render(now) {
   S.r.draw(S.cam, { tiltDeg: S.tiltDeg, arcade: S.arcade });
   $("needle").style.transform = `rotate(${S.cam.rot}rad)`;   // 指北針
   const ctx = S.r.ctx;
-  const sc = (x, y) => S.r.toScreen(S.cam, x, y);
+  const V = S.r.view(S.cam);
+  const sc = (x, y) => S.r.toScreenV(V, x, y);
   const t = now / 1000;
 
   // 第一人稱：遠處淡出，地平線上放山景
@@ -634,8 +723,20 @@ function render(now) {
     ctx.beginPath(); ctx.arc(m.x, m.y, 6 + Math.sin(t * 6) * 2, 0, Math.PI * 2); ctx.stroke();
   }
 
+  // 縮小時：數字圈（顏色 = 最多的類別；有警報 = 紅色）
+  if (S.cam.scale < CLUSTER_SCALE) {
+    for (const g of clusters(V)) {
+      const rad = g.n === 1 ? 6 : 9 + Math.min(10, Math.log2(g.n) * 2.2);
+      ctx.fillStyle = g.color; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(g.x, g.y, rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      if (g.n > 1) {
+        ctx.fillStyle = "#fff"; ctx.font = `bold ${g.n > 99 ? 10 : 11}px sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillText(g.n > 999 ? "999+" : g.n, g.x, g.y + 0.5);
+      }
+    }
+  }
   // 回報圓點：已改善 = 淡灰；改善後又有人回報 = 警車燈；有人通報 = 右上角氣泡
-  for (const r of visibleReports()) {
+  for (const r of S.cam.scale < CLUSTER_SCALE ? [] : visibleReports()) {
     const c = CAT[r.cat]; if (!c) continue;
     const s = sc(r.x, r.y);
     if (s.x < -30 || s.y < -30 || s.x > S.r.w + 30 || s.y > S.r.h + 30) continue;
@@ -678,10 +779,11 @@ function render(now) {
   }
 
   // 角色（依螢幕 y 排序）
-  const actors = [...S.npcs.map((n) => ({ ...n, npc: n })), { ...S.player, head: roleOf().head, body: roleOf().body, me: true }]
+  const actors = [...S.npcs.map((n) => ({ ...n, npc: n })), { ...S.player, head: roleOf().head, body: bodyColor(), me: true }]
     .map((a) => ({ a, s: sc(a.x, a.y) })).sort((p, q) => p.s.y - q.s.y);
   const lift = 1 / Math.max(0.5, Math.cos(th)); // 傾斜時角色看起來仍是站著的
   for (const { a, s } of actors) {
+    if (a.npc && S.cam.scale < 0.5) continue;   // 縮小看全區時不畫路人
     if (s.x < -30 || s.y < -40 || s.x > S.r.w + 30 || s.y > S.r.h + 40) continue;
     if (a.me && S.mode === "gps" && S.gpsAcc) {
       ctx.fillStyle = "rgba(37,99,235,0.12)";
@@ -689,7 +791,7 @@ function render(now) {
     }
     ctx.save(); ctx.translate(s.x, s.y); ctx.scale(1, lift);
     drawSlime(ctx, 0, 0, { head: a.head, body: a.body, t: a.t, moving: a.moving, facing: a.facing,
-      size: a.me ? 1.15 : 0.9, alpha: a.me ? 1 : 0.9 });
+      size: a.me ? 1.15 : 0.9, alpha: a.me ? 1 : 0.9, label: a.me ? S.profile?.name || "" : "" });
     ctx.restore();
     if (a.me && S.fx && now < S.fx.until) {   // 升級特效
       const e = 1 - (S.fx.until - now) / 2200;
@@ -737,6 +839,7 @@ function track(event, opts) {
   for (const m of finished) toast(`任務完成：${m.text}（+${POINTS.mission}）`, "#16a34a");
   if (levelUp) showLevelUp(levelUp);
   updateWho();
+  scheduleSync();
 }
 function showLevelUp(L) {
   S.fx = { until: performance.now() + 2200 };
@@ -750,7 +853,7 @@ function showLevelUp(L) {
 }
 function updateWho() {
   const L = levelOf(S.progress?.points || 0);
-  $("whoRole").textContent = S.profile ? `${api.anonId()}・Lv${L.lv} ${L.name}・${roleOf().name}` : "";
+  $("whoRole").textContent = S.profile ? `${S.profile.name || api.anonId()}・Lv${L.lv} ${L.name}・${roleOf().name}` : "";
   $("whoPts").textContent = S.profile ? `${S.progress.points} 經驗` : "";
 }
 
@@ -766,13 +869,37 @@ function closeSheet() {
 }
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-function openRolePicker(first) {
-  const cur = S.profile || { role: "resident" };
+const bodyColor = () => S.profile?.body || roleOf().body;
+
+// ---------- 我的居民：名稱、衣服顏色、角色、Google 帳戶（可不連結） ----------
+function openProfile(first) {
+  const cur = { role: "resident", name: "", body: "", ...(S.profile || {}) };
+  let sel = cur.role, color = cur.body || (ROLES.find((r) => r.id === sel) || ROLES[0]).body;
+  const link = api.getLink();
+  const canLink = Boolean(GOOGLE_CLIENT_ID) || !api.isOnline();
   openSheet(`
-    <h2>${first ? "選一位居民來扮演" : "更換角色"}</h2>
+    <h2>${first ? "建立你的居民" : "我的居民"}</h2>
+    <div class="row"><canvas id="pPrev" width="56" height="62"></canvas>
+      <label class="field">名稱<input type="text" id="pName" maxlength="12" placeholder="例：樟樹巷小美" value="${esc(cur.name)}"></label></div>
+    <p class="muted">名稱只顯示在你的畫面，回報一律匿名・ID ${api.anonId()}</p>
+    <h3>衣服顏色</h3>
+    <div class="swatches" id="pColors">${BODY_COLORS.map((c) => `<button class="sw" data-c="${c}" style="background:${c}" aria-label="${c}"></button>`).join("")}<label class="sw custom" title="自訂">＋<input type="color" id="pCustom" value="${color}"></label></div>
+    <h3>角色（每日任務不同）</h3>
     <div class="role-pick" id="rolePick"></div>
-    <button class="btn wide" id="roleOk">開始巡守</button>`);
-  let sel = cur.role;
+    ${link ? `<h3>Google 帳戶</h3><p class="muted">已連結${link.at ? "・上次同步 " + fmtTime(link.at) : ""}</p>
+      <div class="row"><button class="btn alt" id="gSync">立即同步</button><button class="btn alt" id="gUnlink">取消連結</button></div>`
+    : canLink ? `<h3>Google 帳戶（可不連結）</h3><p class="muted">連結後換手機或清除資料，等級與外觀都找得回來。只記帳戶編號，不存 Email。</p>
+      <div id="gBtn"></div>` : ""}
+    <div class="err" id="pErr"></div>
+    <button class="btn wide" id="pOk">${first ? "開始巡守" : "儲存"}</button>`);
+  const preview = () => {
+    const c = $("pPrev").getContext("2d");
+    c.clearRect(0, 0, 56, 62);
+    drawSlime(c, 28, 58, { head: "#f5d0a9", body: color, size: 1.7 });
+    for (const b of $("pColors").querySelectorAll(".sw[data-c]")) b.classList.toggle("sel", b.dataset.c.toLowerCase() === color.toLowerCase());
+  };
+  $("pColors").onclick = (e) => { const b = e.target.closest("[data-c]"); if (!b) return; color = b.dataset.c; $("pCustom").value = color; preview(); };
+  $("pCustom").oninput = () => { color = $("pCustom").value; preview(); };
   const box = $("rolePick");
   for (const r of ROLES) {
     const b = document.createElement("button");
@@ -782,13 +909,90 @@ function openRolePicker(first) {
     b.onclick = () => { sel = r.id; [...box.children].forEach((x) => x.classList.remove("sel")); b.classList.add("sel"); };
     box.appendChild(b);
   }
-  $("roleOk").onclick = () => {
-    S.profile = { role: sel };
-    localStorage.setItem("cw_profile", JSON.stringify(S.profile));
-    updateWho(); closeSheet();
-    track("login");
-    if (first) openHelp();
+  preview();
+  const collect = () => {
+    const name = $("pName").value.replace(/[<>"'`\\]/g, "").trim().slice(0, 12);
+    return { role: sel, name, body: /^#[0-9a-f]{6}$/i.test(color) ? color.toLowerCase() : "" };
   };
+  const save = () => {
+    const firstTime = !S.profile;
+    S.profile = collect();
+    localStorage.setItem("cw_profile", JSON.stringify(S.profile));
+    updateWho();
+    if (firstTime) track("login");
+    scheduleSync();
+  };
+  $("pOk").onclick = () => { save(); closeSheet(); if (first) openHelp(); };
+  if ($("gSync")) $("gSync").onclick = async () => { save(); await doSync(); toast("已同步"); openProfile(false); };
+  if ($("gUnlink")) $("gUnlink").onclick = async () => { await api.unlinkAccount().catch(() => {}); toast("已取消連結"); openProfile(false); };
+  if ($("gBtn")) {
+    const onToken = async (token) => {
+      save();
+      $("pErr").textContent = "";
+      try {
+        const d = await api.linkGoogle(token, S.profile, S.progress);
+        if (!d.created) {   // 帳戶裡已有資料：還原
+          if (d.profile && (d.profile.role || d.profile.name)) {
+            S.profile = { role: d.profile.role || S.profile.role, name: d.profile.name || "", body: d.profile.body || "" };
+            localStorage.setItem("cw_profile", JSON.stringify(S.profile));
+          }
+          adoptProgress(d.progress);
+        }
+        updateWho();
+        toast(d.created ? "已連結 Google 帳戶" : "已連結，資料已還原", "#16a34a");
+        openProfile(false);
+      } catch (e) { $("pErr").textContent = e.message; }
+    };
+    if (GOOGLE_CLIENT_ID) {
+      loadGsi().then(() => {
+        google.accounts.id.initialize({ client_id: GOOGLE_CLIENT_ID, callback: (r) => onToken(r.credential) });
+        google.accounts.id.renderButton($("gBtn"), { theme: "outline", size: "large", text: "signin_with", locale: "zh-TW" });
+      }).catch(() => { $("gBtn").innerHTML = `<p class="muted">無法載入 Google 登入（LINE 等 App 內請改用瀏覽器開啟）</p>`; });
+    } else {
+      $("gBtn").innerHTML = `<button class="btn alt wide" id="gTest">連結 Google（單機測試）</button>`;
+      $("gTest").onclick = () => onToken("test");
+    }
+  }
+}
+
+function loadGsi() {
+  if (window.google?.accounts?.id) return Promise.resolve();
+  return new Promise((ok, bad) => {
+    const sc = document.createElement("script");
+    sc.src = "https://accounts.google.com/gsi/client"; sc.async = true;
+    sc.onload = ok; sc.onerror = bad;
+    document.head.appendChild(sc);
+  });
+}
+
+// 帳戶的經驗比較多（例如另一支手機玩過）就用帳戶的進度
+function adoptProgress(p) {
+  if (!p || !((+p.points || 0) > (S.progress?.points || 0))) return;
+  saveProgress(p);
+  S.progress = loadProgress();
+  updateWho();
+}
+
+// 同步：有變動 20 秒後送出；切到背景時立刻送
+let syncTimer = null;
+function scheduleSync() {
+  if (!api.getLink()) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => doSync(), 20000);
+}
+async function doSync(keepalive = false) {
+  clearTimeout(syncTimer); syncTimer = null;
+  if (!api.getLink() || !S.profile) return;
+  try {
+    const d = await api.syncAccount(S.profile, S.progress, keepalive);
+    if (d) adoptProgress(d.progress);
+  } catch (e) {
+    if (e.relink) toast("Google 連結已失效，請到「我的居民」重新連結");
+  }
+}
+function bindSync() {
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && syncTimer) doSync(true); });
+  if (api.getLink()) doSync();
 }
 
 function openMissions() {
@@ -820,24 +1024,24 @@ function openMenu() {
     <h2>選單</h2>
     <button class="menu-item" id="mWhisper">悄悄話</button>
     <button class="menu-item" id="mChief">里長與派出所</button>
-    <button class="menu-item" id="mRole">更換角色</button>
+    <button class="menu-item" id="mRole">我的居民（名稱、衣服、帳戶）</button>
     <button class="menu-item" id="mFilter">篩選回報</button>
     <button class="menu-item" id="mHelp">怎麼玩</button>
     <button class="menu-item" id="mIcons">圖示說明</button>
     <button class="menu-item" id="mAbout">資料來源</button>
     <button class="btn wide alt" id="mClose">關閉</button>`);
   $("mWhisper").onclick = () => openWhisper();
-  $("mChief").onclick = () => openPlace(S.pins.find((p) => p.k === "chief") || S.pins[0]);
-  $("mRole").onclick = () => openRolePicker(false);
+  $("mChief").onclick = () => openPlace(S.pins.find((p) => p.k === "chief") || chiefPoi(HOME_VILLAGE));
+  $("mRole").onclick = () => openProfile(false);
   $("mFilter").onclick = openFilter;
   $("mHelp").onclick = openHelp;
   $("mIcons").onclick = openIcons;
-  $("mAbout").onclick = () => openSheet(`<h2>資料來源</h2>
+  $("mAbout").onclick = () => { openSheet(`<h2>資料來源</h2>
     <p>${esc(S.map.attribution)}</p>
     <p class="muted">${esc(S.vil?.source || "")}</p>
     <p class="muted">騎樓範圍為依道路與建物推算，可能與現場不同。</p>
     <p class="muted">${api.isOnline() ? "回報資料儲存於社區共用試算表。" : "單機模式：回報只存在這支手機。"}</p>
-    <button class="btn wide alt" onclick="document.getElementById('sheetBack').click()">關閉</button>`);
+    <button class="btn wide alt" id="aClose">關閉</button>`); $("aClose").onclick = closeSheet; };
   $("mClose").onclick = closeSheet;
 }
 
@@ -850,7 +1054,7 @@ function openPlace(poi) {
     const s = poi.station;
     body = `<p>${esc(s.addr)}</p>${telRow(s.n, s.tel)}${telRow("緊急報案", "110")}`;
   } else {
-    body = poi.village.split("、").map((v) => {
+    body = poi.villages.map((v) => {
       const c = S.vil.chiefs[v];
       return `<h3>${esc(v)}・里長 ${esc(c.name)}</h3><p class="muted">${esc(c.addr)}</p>${telRow("市話", c.tel)}${telRow("手機", c.mobile)}`;
     }).join("");
@@ -908,13 +1112,14 @@ function openFilter() {
     <button class="btn wide" id="fOk">完成</button>`);
   $("fDays").onclick = (e) => { const d = e.target.dataset.d; if (!d) return; S.filters.days = +d; [...$("fDays").children].forEach((b) => b.classList.toggle("sel", b === e.target)); };
   $("fRes").onclick = (e) => { const v = e.target.dataset.v; if (v == null) return; S.filters.showResolved = v === "1"; [...$("fRes").children].forEach((b) => b.classList.toggle("sel", b === e.target)); };
-  $("fOk").onclick = () => { buildLegend(); closeSheet(); };
+  const days0 = S.filters.days;
+  $("fOk").onclick = () => { buildLegend(); closeSheet(); if (S.filters.days > days0 && api.isOnline()) refreshReports(); };
 }
 
 function openHelp() {
   openSheet(`
     <h2>怎麼玩</h2>
-    <p>・開 <b>GPS</b>，角色會跟著你在忠孝里走；沒開就用左下搖桿或點地圖移動。兩指可縮放。</p>
+    <p>・開 <b>GPS</b>，角色會跟著你在汐止走；沒開就用左下搖桿或點地圖移動。兩指可縮放，縮小可看全區。</p>
     <p>・右上角切換視角：指北、手機方向、第一人稱。走進騎樓也會轉成立體視角。</p>
     <p>・看到問題按「＋ 回報」；沒問題可按「這裡平安」。同類別 5 公尺內會合併成同一件。</p>
     <p>・點圓點：按「我也遇到」或「我已關注」，打過電話按「我已通報」，處理好了按「已改善」。</p>
@@ -960,7 +1165,7 @@ export function formatAddr(a) {
 
 function placeText(x, y, a) {
   const v = villageAt(x, y);
-  const tag = v && v !== "忠孝里" ? `（${v}）` : "";
+  const tag = v ? `（${v}）` : "";
   const s = formatAddr(a);
   if (s) return s + (a.no ? "" : "附近") + tag;
   return nearRoad(x, y);
@@ -969,8 +1174,8 @@ function placeText(x, y, a) {
 function nearRoad(x, y) {
   const g = guessAddress(x, y);
   const v = villageAt(x, y);
-  const tag = v && v !== "忠孝里" ? `（${v}）` : "";
-  return (g.road ? formatAddr(g) + "附近" : v || "忠孝里") + tag;
+  if (!g.road) return v || "汐止區";
+  return formatAddr(g) + "附近" + (v ? `（${v}）` : "");
 }
 
 function localInput(d) {  // Date → datetime-local 字串
@@ -1125,7 +1330,7 @@ function contactRows(c, r) {
       return telRow(`${v}長 ${ch.name}`, ch.tel || ch.mobile) + (ch.tel && ch.mobile ? telRow(`${v}長 手機`, ch.mobile) : "");
     }
     if (a.local === "police") {
-      const p = nearestPolice(r.x, r.y);
+      const p = policeFor(v, r.x, r.y);
       return p ? telRow(p.station.n, p.station.tel) : "";
     }
     const item = a.local ? LOCAL_CONTACTS[a.local] : a;
@@ -1158,7 +1363,7 @@ function complaintText(r) {
   const top = Object.entries(hours).sort((a, b) => b[1] - a[1])[0];
   const freqN = (id) => list.filter((o) => o.freq === id).length;
   const freqText = [["daily", "幾乎每天"], ["weekly", "每週數次"]].map(([id, name]) => freqN(id) ? `${freqN(id)} 筆表示${name}` : "").filter(Boolean).join("、");
-  return `新北市汐止區${reportVillage(r) || "忠孝里"} ${formatAddr(r) || nearRoad(r.x, r.y)}（約 ${(+r.lat).toFixed(5)}, ${(+r.lon).toFixed(5)}）` +
+  return `新北市汐止區${reportVillage(r)} ${formatAddr(r) || nearRoad(r.x, r.y)}（約 ${(+r.lat).toFixed(5)}, ${(+r.lon).toFixed(5)}）` +
     `近 30 天社區居民回報「${c.name}」共 ${n} 人次` +
     (r.at ? `，最近一次發生於 ${fmtTime(r.at)}` : "") +
     (top && list.length > 1 ? `，多在 ${top[0]} 時前後發生` : "") +
@@ -1199,7 +1404,7 @@ function openDetail(r) {
   openSheet(`
     <h2><span class="dot" style="background:${isResolved(r) ? "#cbd5e1" : c.color}"></span>${c.name}${statusTag(r)}</h2>
     <p>${esc(placeText(r.x, r.y, r))}</p>
-    <p class="muted">${v ? esc(v) + "・" : ""}${r.at ? "最近發生 " + fmtTime(r.at) : ""}${freq ? "・" + freq : ""}・${people(r)} 人次・${ago(r.lastAt || r.created)}回報</p>
+    <p class="muted">${[esc(v), r.at ? "最近發生 " + fmtTime(r.at) : "", freq, people(r) + " 人次", ago(r.lastAt || r.created) + "回報"].filter(Boolean).join("・")}</p>
     <div class="stats" id="dVotes">${vbtn("metoo", "我也遇到", +r.metoo || 0)}${vbtn("watch", "我已關注", +r.watch || 0)}${vbtn("called", "我已通報", +r.called || 0)}${resolveBtn}</div>
     ${+r.called > 0 ? `<div class="box" id="dCalls"><b>通報紀錄</b>・${esc(channelText(r))}</div>` : ""}
     ${resolveText(r)}
@@ -1431,7 +1636,7 @@ function toast(msg, color) {
 }
 
 // 測試用：網址加 #demo（只在單機模式有效）會放入示範回報；#demo,arcade 會把角色放進騎樓。
-function devHooks() {
+async function devHooks() {
   const h = location.hash.slice(1).split(",");
   if (!h.includes("demo") || api.isOnline()) return;
   if (!S.profile) { S.profile = { role: "patrol" }; localStorage.setItem("cw_profile", JSON.stringify(S.profile)); }
@@ -1454,7 +1659,9 @@ function devHooks() {
   }
   if (h.includes("arcade")) {
     const mid = (x) => pointAlong(x.pts, polyLength(x.pts) / 2);
-    const a = S.map.arcades.filter((x) => x.src === "auto" && pointInPoly(mid(x).x, mid(x).y, S.map.boundary))
+    const home = S.vilPolys.find((v) => v.name === HOME_VILLAGE);
+    await S.r.loadArea(home.bb[0], home.bb[1], home.bb[2], home.bb[3], 0);
+    const a = S.map.arcades.filter((x) => x.src === "auto" && home.rings.some((ring) => pointInPoly(mid(x).x, mid(x).y, ring)))
       .sort((p, q) => polyLength(q.pts) - polyLength(p.pts))[0];
     const p = pointAlong(a.pts, polyLength(a.pts) / 2);
     S.player.x = S.cam.x = p.x; S.player.y = S.cam.y = p.y;
@@ -1463,5 +1670,6 @@ function devHooks() {
 
 window.__cw = S; // 方便除錯 / 測試
 window.__cwt = { unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
-  visibleReports, villageAt, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams };
+  visibleReports, villageAt, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
+  policeFor, chiefPoi, updateVillage, openProfile, setScale, contactRows, complaintText, placeText, render, buildLegend };
 init();
