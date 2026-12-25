@@ -84,6 +84,19 @@ export class MapRenderer {
     this.resize();
   }
 
+  // 外圍底圖：臺灣通用電子地圖圖磚（只在街道圖範圍外顯示，看得到才下載）
+  setBasemap(info, toXY) {
+    const n = 2 ** info.z, lon = (x) => (x / n) * 360 - 180;
+    const lat = (y) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n))) * 180) / Math.PI;
+    this.tiles = [];
+    for (let x = info.x0; x <= info.x1; x++) {
+      for (let y = info.y0; y <= info.y1; y++) {
+        const a = toXY(lat(y), lon(x)), b = toXY(lat(y + 1), lon(x + 1));
+        this.tiles.push({ url: `tiles/emap/${info.z}/${x}/${y}.jpg`, x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y, img: null });
+      }
+    }
+  }
+
   resize() {
     // offsetWidth：不受 CSS 透視變形影響
     this.w = this.canvas.offsetWidth; this.h = this.canvas.offsetHeight;
@@ -152,6 +165,24 @@ export class MapRenderer {
       if (close) ctx.closePath();
     };
 
+    // 街道圖範圍外：電子地圖
+    if (this.tiles) {
+      const [W, H] = this.map.size;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(v.x0, v.y0, v.x1 - v.x0, v.y1 - v.y0);
+      ctx.rect(0, 0, W, H);
+      ctx.clip("evenodd");
+      for (const t of this.tiles) {
+        if (t.x + t.w < v.x0 || t.x > v.x1 || t.y + t.h < v.y0 || t.y > v.y1) continue;
+        if (!t.img) { t.img = new Image(); t.img.src = t.url; }
+        if (t.img.complete && t.img.naturalWidth) ctx.drawImage(t.img, t.x, t.y, t.w + 0.5, t.h + 0.5);
+      }
+      ctx.fillStyle = "rgba(239,236,227,0.25)";
+      ctx.fillRect(v.x0, v.y0, v.x1 - v.x0, v.y1 - v.y0);
+      ctx.restore();
+    }
+
     // 面
     for (const a of this.map.areas) {
       if (!vis(a)) continue;
@@ -213,11 +244,18 @@ export class MapRenderer {
     const deg = state.tiltDeg || 0;
     const k = deg > 0.5 ? 0.6 * Math.tan((deg * Math.PI) / 180) : 0;
     const ux = -v.sin, uy = -v.cos;                 // 螢幕「上」在世界座標的方向
-    let blds = this.map.buildings.filter(vis);
+    let blds = this.map.buildings;
     if (k) {
-      const depth = (o) => { let m = -Infinity; for (const [x, y] of o.pts) m = Math.max(m, v.sin * x + v.cos * y); return m; };
-      blds = blds.map((o) => [depth(o), o]).sort((a, b) => a[0] - b[0]).map((e) => e[1]);
+      // 依螢幕深度排序（遠的先畫）；地圖角度沒變就沿用上次的順序
+      const key = Math.round(Math.atan2(v.sin, v.cos) * 50);
+      if (this._depthKey !== key) {
+        const depth = (o) => { let m = -Infinity; for (const [x, y] of o.pts) m = Math.max(m, v.sin * x + v.cos * y); return m; };
+        this._depthSorted = blds.map((o) => [depth(o), o]).sort((a, b) => a[0] - b[0]).map((e) => e[1]);
+        this._depthKey = key;
+      }
+      blds = this._depthSorted;
     }
+    blds = blds.filter(vis);
     for (const bd of blds) {
       const hM = Math.min(bd.lv || 4, 8) * 3;      // 公尺
       const lift = hM * k;

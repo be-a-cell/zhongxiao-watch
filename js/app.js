@@ -50,6 +50,11 @@ async function init() {
   await loadVillages();
   S.r = new MapRenderer($("map"), S.map);
   layoutStage();
+  try {
+    const em = await (await fetch("tiles/emap/index.json")).json();
+    S.r.setBasemap(em, (lat, lon) => S.geo.toXY(lat, lon));
+    S.map.attribution += "；" + em.attribution;
+  } catch { /* 沒有底圖就只畫街道圖 */ }
   for (const a of S.map.arcades) a.bb = a.bb || bbox(a.pts);
 
   // 起點：里界中心附近的道路
@@ -100,7 +105,12 @@ function snapStart() {
 // ---------- 村里、里長、派出所 ----------
 async function loadVillages() {
   try { S.vil = await (await fetch("data/villages.json")).json(); }
-  catch { S.vil = { grid: null, chiefs: {}, police: [] }; }
+  catch { S.vil = { polys: {}, chiefs: {}, police: [] }; }
+  // 村里界（官方）轉成地圖座標
+  S.vilPolys = Object.entries(S.vil.polys || {}).map(([name, rings]) => {
+    const xy = rings.map((ring) => ring.map(([lon, lat]) => toXYArr(lat, lon)));
+    return { name, rings: xy, bb: bbox(xy.flat()) };
+  });
   for (const [v, c] of Object.entries(S.vil.chiefs)) {
     const p = S.geo.toXY(c.lat, c.lon);
     const pin = { n: `${v}辦公處`, k: "chief", x: p.x, y: p.y, village: v };
@@ -117,24 +127,16 @@ async function loadVillages() {
   S.pins = S.map.pois.filter((p) => (p.k === "chief" && p.village === "忠孝里") || (p.k === "police" && p.n === "社后派出所"));
 }
 
-// 依位置判斷里別：忠孝里用精確里界，其他里用格網（約 60 公尺）
+// 依位置判斷里別：內政部國土測繪中心村里界
 function villageAt(x, y) {
-  if (pointInPoly(x, y, S.map.boundary)) return "忠孝里";
-  const g = S.vil?.grid;
-  if (!g) return "";
-  const ll = S.geo.toLatLon(x, y);
-  const fi = (ll.lon - g.lon0) / g.dlon, fj = (ll.lat - g.lat0) / g.dlat;
-  let best = "", bd = Infinity;
-  for (let j = Math.floor(fj) - 2; j <= Math.ceil(fj) + 2; j++) {
-    for (let i = Math.floor(fi) - 2; i <= Math.ceil(fi) + 2; i++) {
-      if (i < 0 || j < 0 || i >= g.nx || j >= g.ny) continue;
-      const n = g.names[g.cells[j * g.nx + i]];
-      if (!n || n === "忠孝里") continue;
-      const d = (i - fi) ** 2 + (j - fj) ** 2;
-      if (d < bd) { bd = d; best = n; }
-    }
+  for (const v of S.vilPolys || []) {
+    const [x0, y0, x1, y1] = v.bb;
+    if (x < x0 || x > x1 || y < y0 || y > y1) continue;
+    let inside = false;
+    for (const ring of v.rings) if (pointInPoly(x, y, ring)) inside = !inside;
+    if (inside) return v.name;
   }
-  return best;
+  return pointInPoly(x, y, S.map.boundary) ? "忠孝里" : "";
 }
 const reportVillage = (r) => r.village || villageAt(r.x, r.y);
 function nearestPolice(x, y) {
@@ -151,12 +153,25 @@ function nearestPolice(x, y) {
 async function refreshReports() {
   try {
     const list = await api.listReports();
-    S.reports = list.map((r) => ({ ...r, ...S.geo.toXY(+r.lat, +r.lon) }));
+    const pending = S.reports.filter((r) => r.pending);
+    S.reports = [...list.map((r) => ({ ...r, ...S.geo.toXY(+r.lat, +r.lon) })), ...pending];
     buildLegend();
   } catch (e) {
     toast("讀取回報失敗：" + e.message);
   }
 }
+
+// 把後台回傳（或本機先行）的回報資料併進地圖
+function upsertReport(rep) {
+  if (!rep) return null;
+  const xy = S.geo.toXY(+rep.lat, +rep.lon);
+  const i = S.reports.findIndex((o) => o.id === rep.id);
+  const item = { ...(i >= 0 ? S.reports[i] : {}), ...rep, ...xy };
+  if (i >= 0) S.reports[i] = item; else S.reports.push(item);
+  buildLegend();
+  return item;
+}
+function removeReport(id) { S.reports = S.reports.filter((o) => o.id !== id); buildLegend(); }
 
 const lastOf = (r) => new Date(r.lastAt || r.created).getTime();
 // 改善後又有人回報 → 警報
@@ -394,6 +409,7 @@ function onTap(sx, sy) {
       if (db < 12 && db < hd) { hd = db; hit = r; bubble = true; }
     }
   }
+  if (hit && hit.pending) return toast("回報送出中…");
   if (hit) return bubble ? openCallLog(hit) : openDetail(hit);
   // 畫面邊緣的方向箭頭
   for (const e of S.edgePins || []) {
@@ -639,6 +655,7 @@ function render(now) {
         ctx.beginPath(); ctx.arc(s.x, s.y, rad + ph * 14, 0, Math.PI * 2); ctx.stroke();
         ctx.globalAlpha = 1;
       }
+      if (r.pending) ctx.globalAlpha = 0.5 + 0.3 * Math.sin(t * 8);
       ctx.fillStyle = c.color; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2.5;
       ctx.beginPath(); ctx.arc(s.x, s.y, rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     }
@@ -1041,14 +1058,12 @@ function openReportForm(draft) {
   $("rSafe").onclick = async () => {
     syncAddr();
     const ll = S.geo.toLatLon(d.x, d.y);
-    $("rSafe").disabled = true;
-    try {
-      await api.reportSafe({ lat: +ll.lat.toFixed(5), lon: +ll.lon.toFixed(5), road: a.road, village: villageAt(d.x, d.y) });
-      track("safe");
-      S.draft = null;
-      closeSheet();
-      toast(`平安回報（+${POINTS.safe}）`, "#16a34a");
-    } catch (e) { $("rErr").textContent = e.message; $("rSafe").disabled = false; }
+    S.draft = null;
+    closeSheet();
+    track("safe");
+    toast(`平安回報（+${POINTS.safe}）`, "#16a34a");
+    api.reportSafe({ lat: +ll.lat.toFixed(5), lon: +ll.lon.toFixed(5), road: a.road, village: villageAt(d.x, d.y) })
+      .catch((e) => toast("平安回報沒送出：" + e.message));
   };
   $("rSend").onclick = async () => {
     syncAddr();
@@ -1057,19 +1072,28 @@ function openReportForm(draft) {
     if (at.getTime() > Date.now() + 5 * 60000) { $("rErr").textContent = "發生時間不能在未來"; return; }
     if (at.getTime() < Date.now() - 365 * 86400000) { $("rErr").textContent = "只能回報一年內的事"; return; }
     const ll = S.geo.toLatLon(d.x, d.y);
-    $("rSend").disabled = true; $("rSend").textContent = "送出中…";
+    const body = { cat: d.cat, at: at.toISOString(), freq: d.freq, lat: +ll.lat.toFixed(6), lon: +ll.lon.toFixed(6),
+      road: a.road, lane: a.lane, alley: a.alley, no: a.no, sub: a.sub, floor: a.floor, village: villageAt(d.x, d.y) };
+    // 先關面板、先在地圖上放一個點，後台回覆後再換成正式資料
+    const tmpId = "tmp" + Date.now();
+    const now = new Date().toISOString();
+    upsertReport({ ...body, id: tmpId, created: now, lastAt: now, metoo: 0, watch: 0, called: 0, merged: 0, channels: [], pending: true });
+    const draft = d;
+    S.draft = null;
+    closeSheet();
+    toast(api.isOnline() ? "回報送出中…" : `已回報：${CAT[d.cat].name}`, CAT[d.cat].color);
     try {
-      const res = await api.addReport({ cat: d.cat, at: at.toISOString(), freq: d.freq, lat: +ll.lat.toFixed(6), lon: +ll.lon.toFixed(6),
-        road: a.road, lane: a.lane, alley: a.alley, no: a.no, sub: a.sub, floor: a.floor, village: villageAt(d.x, d.y) });
-      track("report", { cat: d.cat });
-      S.draft = null;
-      closeSheet();
-      if (res.merged) toast(`附近已有同類回報，已合併（共 ${people(res.report)} 人次）`, CAT[d.cat].color);
-      else toast(`已回報：${CAT[d.cat].name}（+${POINTS.report}）`, CAT[d.cat].color);
-      await refreshReports();
+      const res = await api.addReport(body);
+      removeReport(tmpId);
+      upsertReport(res.report);
+      track("report", { cat: draft.cat });
+      if (res.merged) toast(`附近已有同類回報，已合併（共 ${people(res.report)} 人次）`, CAT[draft.cat].color);
+      else if (api.isOnline()) toast(`已回報：${CAT[draft.cat].name}（+${POINTS.report}）`, CAT[draft.cat].color);
     } catch (e) {
+      removeReport(tmpId);
+      toast("回報沒送出：" + e.message);
+      openReportForm(draft);
       $("rErr").textContent = e.message;
-      $("rSend").disabled = false; $("rSend").textContent = "送出";
     }
   };
 }
@@ -1157,6 +1181,7 @@ function resolveText(r) {
   return `<div class="box"><b>改善紀錄</b>・${esc(fmtTime(r.resolvedAt))}<br>${esc(r.method)}${r.person ? `・負責人：${esc(r.personRole)} ${esc(r.person)}` : ""}${r.hasProof ? "・附照片（管理者收存）" : ""}</div>`;
 }
 
+const pendingVotes = new Set();
 function isMineOwn(r) { return api.myReports().some((m) => m.id === r.id && m.kind === "own"); }
 
 function openDetail(r) {
@@ -1164,7 +1189,8 @@ function openDetail(r) {
   const freq = FREQ_OPTIONS.find((w) => w.id === r.freq)?.name || "";
   const v = reportVillage(r);
   const mine = api.myEntry(r.id);
-  const vbtn = (k, label, n) => `<button data-v="${k}" class="${api.hasVoted(r.id, k) ? "done" : ""}"><span>${n}</span>${label}</button>`;
+  const voted = (k) => api.hasVoted(r.id, k) || pendingVotes.has(r.id + k);
+  const vbtn = (k, label, n) => `<button data-v="${k}" class="${voted(k) ? "done" : ""}"><span>${n}</span>${label}</button>`;
   const resolveBtn = isResolved(r) ? `<button data-v="resolved" class="done"><span>✓</span>已改善</button>`
     : `<button data-v="resolved"><span>${r.resolvedAt ? "!" : "✓"}</span>已改善</button>`;
   openSheet(`
@@ -1188,18 +1214,29 @@ function openDetail(r) {
   $("dVotes").onclick = async (e) => {
     const b = e.target.closest("[data-v]"); if (!b) return;
     const k = b.dataset.v;
-    if (k === "called") return api.hasVoted(r.id, k) ? openCallLog(r) : openCall(r);
+    if (k === "called") return voted(k) ? openCallLog(r) : openCall(r);
     if (k === "resolved") return isResolved(r) ? toast("已經標記改善") : openResolve(r);
-    if (api.hasVoted(r.id, k)) return;
+    if (voted(k)) return;
     if (isMineOwn(r)) return toast("這是你自己的回報");
+    // 畫面先更新，後台在背景送出；失敗再還原
+    const before = { [k]: r[k], lastAt: r.lastAt };
+    r[k] = (+r[k] || 0) + 1;
+    if (k === "metoo") r.lastAt = new Date().toISOString();
+    upsertReport(r);
+    track("confirm", { cat: r.cat, watch: k === "watch" });
+    toast(k === "watch" ? `已關注（+${POINTS.confirm}）` : `我也遇到（+${POINTS.confirm}）`, c.color);
+    pendingVotes.add(r.id + k);
+    openDetail(r);
     try {
       const upd = await api.vote(r.id, k);
-      if (upd) Object.assign(r, upd); else r[k] = (+r[k] || 0) + 1;
-      track("confirm", { cat: r.cat, watch: k === "watch" });
-      toast(k === "watch" ? `已關注（+${POINTS.confirm}）` : `我也遇到（+${POINTS.confirm}）`, c.color);
-      openDetail(r);
-      refreshReports();
-    } catch (err) { toast(err.message); }
+      if (upd) Object.assign(r, upsertReport(upd));
+    } catch (err) {
+      Object.assign(r, before); upsertReport(r);
+      toast("沒送出：" + err.message);
+    } finally {
+      pendingVotes.delete(r.id + k);
+      if (!$("sheet").classList.contains("hidden") && $("dVotes")) openDetail(r);
+    }
   };
   $("dCopy").onclick = async () => {
     const text = complaintText(r);
@@ -1211,12 +1248,13 @@ function openDetail(r) {
   if ($("dCalls")) $("dCalls").onclick = () => openCallLog(r);
   if (mine) $("dCancel").onclick = async () => {
     if (!confirm(mine.kind === "own" ? "確定取消這筆回報？" : "確定撤回你的回報？")) return;
+    $("dCancel").disabled = true; $("dCancel").textContent = "處理中…";
     try {
       const res = await api.cancel(r.id);
       toast(res.removed ? "已取消回報" : "已撤回你的回報");
       closeSheet();
-      await refreshReports();
-    } catch (err) { toast(err.message); }
+      if (res.removed) removeReport(r.id); else upsertReport(res.report);
+    } catch (err) { toast(err.message); $("dCancel").disabled = false; $("dCancel").textContent = "取消我的回報"; }
   };
 }
 
@@ -1243,15 +1281,20 @@ function openCall(r) {
   };
   $("cBack").onclick = () => openDetail(r);
   $("cOk").onclick = async () => {
-    $("cOk").disabled = true;
+    const before = { called: r.called, channels: r.channels };
+    r.called = (+r.called || 0) + 1; r.channels = [...(r.channels || []), sel];
+    upsertReport(r);
+    track("call");
+    toast(`已記錄通報：${label(sel)}（+${POINTS.call}）`, c.color);
+    pendingVotes.add(r.id + "called");
+    openDetail(r);
     try {
       const upd = await api.vote(r.id, "called", sel);
-      if (upd) Object.assign(r, upd);
-      track("call");
-      toast(`已記錄通報：${label(sel)}（+${POINTS.call}）`, c.color);
-      openDetail(r);
-      refreshReports();
-    } catch (err) { $("cErr").textContent = err.message; $("cOk").disabled = false; }
+      if (upd) Object.assign(r, upsertReport(upd));
+    } catch (err) {
+      Object.assign(r, before); upsertReport(r);
+      toast("通報紀錄沒送出：" + err.message);
+    } finally { pendingVotes.delete(r.id + "called"); }
   };
 }
 
@@ -1331,11 +1374,10 @@ function openResolve(r) {
     try {
       const upd = await api.resolve(r.id, { method, photo: m.photo ? photo : "",
         person: m.person ? $("vName").value.trim() : "", personRole: m.person ? $("vRole").value : "" });
-      if (upd) Object.assign(r, upd);
+      if (upd) Object.assign(r, upsertReport(upd));
       track("resolve");
       toast(`已標記改善（+${POINTS.resolve}）`, "#16a34a");
       openDetail(r);
-      refreshReports();
     } catch (err) { $("vErr").textContent = err.message; $("vOk").disabled = false; $("vOk").textContent = "送出"; }
   };
 }
