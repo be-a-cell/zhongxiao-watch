@@ -1,5 +1,5 @@
-import { APP_TITLE, CATEGORIES, WHEN_OPTIONS, ROLES, LOCAL_CONTACTS, NEAR_ALERT_M, ARCADE_ENTER_M, RESOLVE_VOTES } from "./config.js";
-import { MapRenderer } from "./render.js";
+import { APP_TITLE, CATEGORIES, FREQ_OPTIONS, ROLES, LOCAL_CONTACTS, NEAR_ALERT_M, ARCADE_ENTER_M, RESOLVE_VOTES } from "./config.js";
+import { MapRenderer, POI_STYLE, poiShown, drawPoiIcon } from "./render.js";
 import { makeGeo, nearestArcade, polylineDist, pointInPoly, bbox, pointAlong, polyLength } from "./geo.js";
 import { drawSlime, drawBubble, roleIcon } from "./characters.js";
 import * as api from "./api.js";
@@ -34,6 +34,10 @@ async function init() {
     const manual = await (await fetch("data/arcades_manual.json")).json();
     for (const a of manual) S.map.arcades.push({ n: a.n || "騎樓", pts: a.pts || a.latlon.map(([lat, lon]) => toXYArr(lat, lon)), src: "manual" });
   } catch { /* 沒有手動檔就略過 */ }
+  try {
+    const extra = await (await fetch("data/pois_manual.json")).json();
+    for (const p of extra) { const q = toXYArr(p.lat, p.lon); S.map.pois.push({ n: p.n, k: p.k, x: q[0], y: q[1] }); }
+  } catch { /* 沒有手動地標就略過 */ }
   S.geo = makeGeo(S.map);
   S.r = new MapRenderer($("map"), S.map);
   for (const a of S.map.arcades) a.bb = a.bb || bbox(a.pts);
@@ -236,6 +240,8 @@ function onTap(sx, sy) {
     S.picking = false;
     $("pickHint").classList.add("hidden");
     S.draft.x = w.x; S.draft.y = w.y; S.draft.picked = true;
+    const g = guessAddress(w.x, w.y);
+    Object.assign(S.draft.addr, { road: g.road, lane: g.lane, alley: g.alley });
     openReportForm(S.draft);
     return;
   }
@@ -248,6 +254,14 @@ function onTap(sx, sy) {
     if (d < hd) { hd = d; hit = r; }
   }
   if (hit) return openDetail(hit);
+  let poi = null, pd = 14;
+  for (const q of S.map.pois) {
+    if (!poiShown(q, S.cam.scale)) continue;
+    const s = S.r.toScreen(S.cam, q.x, q.y);
+    const d = Math.hypot(s.x - p.x, s.y - p.y);
+    if (d < pd) { pd = d; poi = q; }
+  }
+  if (poi) return toast(`${poi.n}・${POI_STYLE[poi.k]?.name || ""}`, POI_STYLE[poi.k]?.color);
   for (const n of S.npcs) {
     const s = S.r.toScreen(S.cam, n.x, n.y);
     if (Math.hypot(s.x - p.x, s.y - (p.y + 12)) < 20) { S.bubble = { npc: n, text: n.line(), until: performance.now() + 3200 }; return; }
@@ -517,18 +531,41 @@ function openMenu() {
     <button class="menu-item" id="mRole">更換角色</button>
     <button class="menu-item" id="mFilter">篩選回報</button>
     <button class="menu-item" id="mHelp">怎麼玩</button>
+    <button class="menu-item" id="mIcons">圖示說明</button>
     <button class="menu-item" id="mAbout">資料來源</button>
     <button class="btn wide alt" id="mClose">關閉</button>`);
   $("mWhisper").onclick = () => openWhisper();
   $("mRole").onclick = () => openRolePicker(false);
   $("mFilter").onclick = openFilter;
   $("mHelp").onclick = openHelp;
+  $("mIcons").onclick = openIcons;
   $("mAbout").onclick = () => openSheet(`<h2>資料來源</h2>
     <p>${esc(S.map.attribution)}</p>
     <p class="muted">騎樓範圍為依道路與建物推算，可能與現場不同。</p>
     <p class="muted">${api.isOnline() ? "回報資料儲存於社區共用試算表。" : "單機模式：回報只存在這支手機。"}</p>
     <button class="btn wide alt" onclick="document.getElementById('sheetBack').click()">關閉</button>`);
   $("mClose").onclick = closeSheet;
+}
+
+function openIcons() {
+  openSheet(`
+    <h2>圖示說明</h2>
+    <h3>地標</h3><div id="iconList"></div>
+    <h3>回報類別</h3>
+    <div class="grid">${CATEGORIES.map((c) => `<div class="row"><span class="dot" style="background:${c.color}"></span>${c.name}</div>`).join("")}</div>
+    <button class="btn wide alt" id="iClose">關閉</button>`);
+  const box = $("iconList");
+  for (const [k, st] of Object.entries(POI_STYLE)) {
+    if (st.minor) continue;
+    const row = document.createElement("div");
+    row.className = "row"; row.style.margin = "6px 0";
+    const c = document.createElement("canvas");
+    c.width = 24; c.height = 24;
+    drawPoiIcon(c.getContext("2d"), k, 12, 12, 9);
+    row.appendChild(c); row.appendChild(document.createTextNode(st.name));
+    box.appendChild(row);
+  }
+  $("iClose").onclick = closeSheet;
 }
 
 function openFilter() {
@@ -557,37 +594,144 @@ function openHelp() {
 }
 
 // ---------- 回報表單 ----------
-// 回報只記錄：類別、地點、時間。沒有文字欄位，也不帶任何身分資料。
+// 回報只記錄：類別、地點（含門牌樓層）、發生時間與頻率。沒有文字欄位，也不帶任何身分資料。
+const ROAD_RE = /^(.+?(?:路|街|大道)(?:[一二三四五六七八九十]段)?)(?:(\d+)巷)?(?:(\d+)弄)?$/;
+
+function roadCandidates() {
+  if (S._roads) return S._roads;
+  S._roads = S.map.roads.filter((r) => r.n && ROAD_RE.test(r.n) && !["steps", "path", "cycleway"].includes(r.k));
+  S._roadBases = [...new Set(S._roads.map((r) => r.n.match(ROAD_RE)[1]))].sort((a, b) => a.localeCompare(b, "zh-Hant"));
+  return S._roads;
+}
+
+// 依位置推測地址：最近的路／巷／弄
+function guessAddress(x, y) {
+  let best = null, bd = Infinity;
+  const near = new Map();
+  for (const r of roadCandidates()) {
+    const d = polylineDist(x, y, r.pts);
+    const base = r.n.match(ROAD_RE)[1];
+    if (!near.has(base) || near.get(base) > d) near.set(base, d);
+    if (d < bd) { bd = d; best = r; }
+  }
+  const nearby = [...near.entries()].sort((a, b) => a[1] - b[1]).slice(0, 5).map((e) => e[0]);
+  if (!best || bd > 80) return { road: "", lane: "", alley: "", nearby };
+  const m = best.n.match(ROAD_RE);
+  return { road: m[1], lane: m[2] || "", alley: m[3] || "", nearby };
+}
+
+export function formatAddr(a) {
+  if (!a || !a.road) return "";
+  const f = +a.floor;
+  return `${a.road}${a.lane ? a.lane + "巷" : ""}${a.alley ? a.alley + "弄" : ""}${a.no ? a.no + "號" : ""}${a.sub ? "之" + a.sub : ""}` +
+    (f ? (f < 0 ? ` 地下${-f}樓` : ` ${f}樓`) : "");
+}
+
+function placeText(x, y, a) {
+  const inside = pointInPoly(x, y, S.map.boundary) ? "" : "（里界外）";
+  const s = formatAddr(a);
+  if (s) return s + (a.no ? "" : "附近") + inside;
+  return nearRoad(x, y);
+}
+
+function nearRoad(x, y) {
+  const g = guessAddress(x, y);
+  const inside = pointInPoly(x, y, S.map.boundary) ? "" : "（里界外）";
+  return (g.road ? formatAddr(g) + "附近" : "忠孝里") + inside;
+}
+
+function localInput(d) {  // Date → datetime-local 字串
+  const z = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}T${z(d.getHours())}:${z(d.getMinutes())}`;
+}
+
+export function fmtTime(iso) {
+  const d = new Date(iso);
+  if (isNaN(d)) return "";
+  const z = (n) => String(n).padStart(2, "0");
+  return `${d.getMonth() + 1}/${d.getDate()} ${z(d.getHours())}:${z(d.getMinutes())}`;
+}
+
+const digits = (v, max = 4) => String(v || "").replace(/\D/g, "").replace(/^0+/, "").slice(0, max);
+
 function openReportForm(draft) {
-  S.draft = draft || { cat: null, when: "now", x: S.player.x, y: S.player.y, picked: false };
-  const d = S.draft;
+  if (!draft) {
+    const g = guessAddress(S.player.x, S.player.y);
+    draft = { cat: null, at: localInput(new Date()), freq: "once", x: S.player.x, y: S.player.y, picked: false,
+      addr: { road: g.road, lane: g.lane, alley: g.alley, no: "", sub: "", floor: "" } };
+  }
+  S.draft = draft;
+  const d = S.draft, a = d.addr;
+  roadCandidates();
+  const g = guessAddress(d.x, d.y);
+  const opts = (list) => list.map((r) => `<option value="${esc(r)}" ${r === a.road ? "selected" : ""}>${esc(r)}</option>`).join("");
+  const floors = ["", -2, -1, ...Array.from({ length: 30 }, (_, i) => i + 1)];
   openSheet(`
     <h2>回報社區問題</h2>
     <div class="grid" id="rCats">${CATEGORIES.map((c) => `<button class="opt ${d.cat === c.id ? "sel" : ""}" data-c="${c.id}"><span class="dot" style="background:${c.color}"></span>${c.name}</button>`).join("")}</div>
     <h3>位置</h3>
     <div class="row"><button class="seg ${d.picked ? "" : "sel"}" id="rHere">我現在的位置</button><button class="seg ${d.picked ? "sel" : ""}" id="rPick">在地圖上選</button></div>
-    <p class="muted" id="rWhere">${esc(nearRoad(d.x, d.y))}</p>
-    <h3>什麼時候</h3>
-    <div class="row" id="rWhen">${WHEN_OPTIONS.map((w) => `<button class="seg ${d.when === w.id ? "sel" : ""}" data-w="${w.id}">${w.name}</button>`).join("")}</div>
+    <h3>地址（可修改）</h3>
+    <select id="aRoad">
+      <option value="">不確定路名</option>
+      <optgroup label="附近">${opts(g.nearby)}</optgroup>
+      <optgroup label="全部">${opts(S._roadBases.filter((r) => !g.nearby.includes(r)))}</optgroup>
+    </select>
+    <div class="addr">
+      <label><input id="aLane" inputmode="numeric" value="${esc(a.lane)}">巷</label>
+      <label><input id="aAlley" inputmode="numeric" value="${esc(a.alley)}">弄</label>
+      <label><input id="aNo" inputmode="numeric" value="${esc(a.no)}">號</label>
+      <label>之<input id="aSub" inputmode="numeric" value="${esc(a.sub)}"></label>
+      <label><select id="aFloor">${floors.map((f) => `<option value="${f}" ${String(f) === String(a.floor) ? "selected" : ""}>${f === "" ? "樓層" : f < 0 ? "地下" + -f + "樓" : f + "樓"}</option>`).join("")}</select></label>
+    </div>
+    <p class="muted" id="rWhere">${esc(placeText(d.x, d.y, a))}</p>
+    <h3>發生時間</h3>
+    <div class="row"><input type="datetime-local" id="rAt" value="${esc(d.at)}" max="${localInput(new Date())}"><button class="seg" id="rNow">現在</button></div>
+    <h3>頻率</h3>
+    <div class="row" id="rFreq">${FREQ_OPTIONS.map((w) => `<button class="seg ${d.freq === w.id ? "sel" : ""}" data-f="${w.id}">${w.name}</button>`).join("")}</div>
     <div class="err" id="rErr"></div>
     <button class="btn wide" id="rSend" ${d.cat ? "" : "disabled"}>送出</button>`);
+  const syncAddr = () => {
+    a.road = $("aRoad").value;
+    for (const [k, id] of [["lane", "aLane"], ["alley", "aAlley"], ["no", "aNo"], ["sub", "aSub"]]) {
+      const v = digits($(id).value);
+      if ($(id).value !== v) $(id).value = v;
+      a[k] = v;
+    }
+    a.floor = $("aFloor").value;
+    $("rWhere").textContent = placeText(d.x, d.y, a);
+  };
+  for (const id of ["aRoad", "aLane", "aAlley", "aNo", "aSub", "aFloor"]) $(id).oninput = $(id).onchange = syncAddr;
   $("rCats").onclick = (e) => {
     const b = e.target.closest("[data-c]"); if (!b) return;
     d.cat = b.dataset.c;
     [...$("rCats").children].forEach((x) => x.classList.toggle("sel", x === b));
     $("rSend").disabled = false;
   };
-  $("rWhen").onclick = (e) => { const w = e.target.dataset.w; if (!w) return; d.when = w; [...$("rWhen").children].forEach((x) => x.classList.toggle("sel", x === e.target)); };
-  $("rHere").onclick = () => { d.x = S.player.x; d.y = S.player.y; d.picked = false; $("rWhere").textContent = nearRoad(d.x, d.y); $("rHere").classList.add("sel"); $("rPick").classList.remove("sel"); };
+  $("rFreq").onclick = (e) => { const f = e.target.dataset.f; if (!f) return; d.freq = f; [...$("rFreq").children].forEach((x) => x.classList.toggle("sel", x === e.target)); };
+  $("rAt").onchange = () => { d.at = $("rAt").value; };
+  $("rNow").onclick = () => { d.at = localInput(new Date()); $("rAt").value = d.at; };
+  $("rHere").onclick = () => {
+    d.x = S.player.x; d.y = S.player.y; d.picked = false;
+    const n = guessAddress(d.x, d.y);
+    Object.assign(a, { road: n.road, lane: n.lane, alley: n.alley });
+    openReportForm(d);
+  };
   $("rPick").onclick = () => {
     $("sheet").classList.add("hidden"); $("sheetBack").classList.add("hidden");
     S.picking = true; $("pickHint").classList.remove("hidden");
   };
   $("rSend").onclick = async () => {
+    syncAddr();
+    const at = new Date(d.at);
+    if (isNaN(at)) { $("rErr").textContent = "請選擇發生時間"; return; }
+    if (at.getTime() > Date.now() + 5 * 60000) { $("rErr").textContent = "發生時間不能在未來"; return; }
+    if (at.getTime() < Date.now() - 365 * 86400000) { $("rErr").textContent = "只能回報一年內的事"; return; }
     const ll = S.geo.toLatLon(d.x, d.y);
     $("rSend").disabled = true; $("rSend").textContent = "送出中…";
     try {
-      await api.addReport({ cat: d.cat, when: d.when, lat: +ll.lat.toFixed(6), lon: +ll.lon.toFixed(6) });
+      await api.addReport({ cat: d.cat, at: at.toISOString(), freq: d.freq, lat: +ll.lat.toFixed(6), lon: +ll.lon.toFixed(6),
+        road: a.road, lane: a.lane, alley: a.alley, no: a.no, sub: a.sub, floor: a.floor });
       track("report", { cat: d.cat });
       S.draft = null;
       closeSheet();
@@ -598,17 +742,6 @@ function openReportForm(draft) {
       $("rSend").disabled = false; $("rSend").textContent = "送出";
     }
   };
-}
-
-function nearRoad(x, y) {
-  let best = null, bd = Infinity;
-  for (const r of S.map.roads) {
-    if (!r.n || ["footway", "steps", "path", "cycleway"].includes(r.k)) continue;
-    const d = polylineDist(x, y, r.pts);
-    if (d < bd) { bd = d; best = r; }
-  }
-  const inside = pointInPoly(x, y, S.map.boundary);
-  return (best && bd < 60 ? `${best.n}附近` : "忠孝里") + (inside ? "" : "（里界外）");
 }
 
 // ---------- 回報詳情 + 解決方法 ----------
@@ -623,6 +756,7 @@ function ago(iso) {
 function contactRows(c) {
   return c.actions.map((a) => {
     const item = a.local ? LOCAL_CONTACTS[a.local] : a;
+    if (item?.url) return `<a class="tel" href="${esc(item.url)}" target="_blank" rel="noopener">${esc(item.label)}<b>開啟網站</b></a>`;
     if (!item || !item.tel) return "";
     const shown = formatTel(item.tel);
     return `<a class="tel" href="tel:${item.tel}">${esc(item.label)}<b>${shown}</b></a>`;
@@ -644,20 +778,27 @@ function nearbySame(r) {
 function complaintText(r) {
   const c = CAT[r.cat];
   const list = nearbySame(r);
-  const often = list.filter((o) => o.when === "often").length;
   const n = list.length + list.reduce((s, o) => s + (+o.metoo || 0), 0);
-  return `新北市汐止區忠孝里 ${nearRoad(r.x, r.y)}（約 ${(+r.lat).toFixed(5)}, ${(+r.lon).toFixed(5)}）` +
-    `近 30 天社區居民回報「${c.name}」共 ${n} 人次${often ? `，其中 ${often} 筆表示經常發生` : ""}。` +
-    "請協助查處，謝謝。";
+  const hours = {};
+  for (const o of list) { const h = new Date(o.at || o.created).getHours(); if (!isNaN(h)) hours[h] = (hours[h] || 0) + 1; }
+  const top = Object.entries(hours).sort((a, b) => b[1] - a[1])[0];
+  const freqN = (id) => list.filter((o) => o.freq === id).length;
+  const freqText = [["daily", "幾乎每天"], ["weekly", "每週數次"]].map(([id, name]) => freqN(id) ? `${freqN(id)} 筆表示${name}` : "").filter(Boolean).join("、");
+  return `新北市汐止區忠孝里 ${placeText(r.x, r.y, r)}（約 ${(+r.lat).toFixed(5)}, ${(+r.lon).toFixed(5)}）` +
+    `近 30 天社區居民回報「${c.name}」共 ${n} 人次` +
+    (r.at ? `，最近一次發生於 ${fmtTime(r.at)}` : "") +
+    (top && list.length > 1 ? `，多在 ${top[0]} 時前後發生` : "") +
+    (freqText ? `，其中 ${freqText}` : "") + "。請協助查處，謝謝。";
 }
 
 function openDetail(r) {
   const c = CAT[r.cat];
-  const when = WHEN_OPTIONS.find((w) => w.id === r.when)?.name || "";
+  const freq = FREQ_OPTIONS.find((w) => w.id === r.freq)?.name || "";
   const vbtn = (k, label) => `<button data-v="${k}" class="${api.hasVoted(r.id, k) ? "done" : ""}"><span>${+r[k] || 0}</span>${label}</button>`;
   openSheet(`
     <h2><span class="dot" style="background:${c.color}"></span>${c.name}${isResolved(r) ? '<span class="muted">・已改善</span>' : ""}</h2>
-    <p class="muted">${esc(nearRoad(r.x, r.y))}・${ago(r.created)}${when ? "・" + when : ""}</p>
+    <p>${esc(placeText(r.x, r.y, r))}</p>
+    <p class="muted">${r.at ? "發生於 " + fmtTime(r.at) : ""}${freq ? "・" + freq : ""}・${ago(r.created)}回報</p>
     <div class="stats" id="dVotes">${vbtn("metoo", "我也遇到")}${vbtn("called", "我已通報")}${vbtn("resolved", "已改善")}</div>
     <h3>處理方式</h3>
     <p>${esc(c.tips)}</p>
@@ -692,7 +833,7 @@ function openDetail(r) {
 // ---------- 悄悄話（只有管理者看得到）----------
 function openWhisper(about = null) {
   const sent = api.myWhispers().slice().reverse();
-  const where = about ? `${CAT[about.cat]?.name || ""}・${nearRoad(about.x, about.y)}` : "";
+  const where = about ? `${CAT[about.cat]?.name || ""}・${placeText(about.x, about.y, about)}` : "";
   openSheet(`
     <h2>悄悄話</h2>
     <p class="muted">只有管理者看得到・你的 ID：<b>${api.anonId()}</b></p>
@@ -737,8 +878,11 @@ function devHooks() {
     const sample = CATEGORIES.map((c, i) => {
       const a = (i / CATEGORIES.length) * Math.PI * 2;
       const ll = S.geo.toLatLon(S.player.x + Math.cos(a) * (40 + i * 12), S.player.y + Math.sin(a) * (40 + i * 12));
-      return { id: "D" + i, created: new Date(now - i * 7200000).toISOString(), cat: c.id, when: i % 2 ? "often" : "now",
-        lat: ll.lat, lon: ll.lon, metoo: i % 4, called: i % 2, resolved: i === 6 ? 2 : 0 };
+      const xy = S.geo.toXY(ll.lat, ll.lon), g = guessAddress(xy.x, xy.y);
+      return { id: "D" + i, created: new Date(now - i * 7200000).toISOString(), at: new Date(now - i * 7200000 - 1800000).toISOString(),
+        freq: FREQ_OPTIONS[i % FREQ_OPTIONS.length].id, cat: c.id, lat: ll.lat, lon: ll.lon,
+        road: g.road, lane: g.lane, alley: g.alley, no: i % 3 ? String(10 + i) : "", sub: i % 2 ? "2" : "", floor: i % 3 ? String(i) : "",
+        metoo: i % 4, called: i % 2, resolved: i === 6 ? 2 : 0 };
     });
     localStorage.setItem("cw_reports_v1", JSON.stringify(sample));
   }
@@ -752,5 +896,5 @@ function devHooks() {
 }
 
 window.__cw = S; // 方便除錯 / 測試
-window.__cwt = { unproject, screenToWorld, formatTel, openWhisper, openReportForm, openDetail, visibleReports };
+window.__cwt = { unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail, visibleReports };
 init();

@@ -67,6 +67,23 @@ export const CATEGORIES = [
     ],
   },
   {
+    id: "parking", name: "違停", color: "#db2777",
+    tips: "拍照後 7 天內可上網檢舉；擋住出入口、消防通道或有危險請報警。",
+    actions: [
+      { label: "交通違規檢舉系統", url: "https://tvrs.ntpd.gov.tw/" },
+      { label: "妨礙通行報案", tel: "110" },
+      { label: "新北市民專線", tel: "1999" },
+    ],
+  },
+  {
+    id: "building", name: "違建", color: "#92400e",
+    tips: "施工中的新違建可優先查報；記下門牌與樓層。",
+    actions: [
+      { label: "新北市民專線（違建查報）", tel: "1999" },
+      { local: "chief" },
+    ],
+  },
+  {
     id: "other", name: "其他", color: "#94a3b8",
     tips: "坑洞、積水、號誌故障等都可回報。",
     actions: [
@@ -76,10 +93,12 @@ export const CATEGORIES = [
   },
 ];
 
-export const WHEN_OPTIONS = [
-  { id: "now", name: "現在" },
-  { id: "today", name: "今天稍早" },
-  { id: "often", name: "經常發生" },
+// 頻率：搭配確切的發生時間
+export const FREQ_OPTIONS = [
+  { id: "once", name: "只有這次" },
+  { id: "sometimes", name: "偶爾" },
+  { id: "weekly", name: "每週數次" },
+  { id: "daily", name: "幾乎每天" },
 ];
 
 // 角色（扮演居民）。每個角色有外觀與每日任務。

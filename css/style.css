@@ -118,3 +118,9 @@ textarea { height: 72px; resize: none; }
 .role-pick canvas { width: 40px; height: 44px; image-rendering: pixelated; }
 .err { color: #dc2626; font-size: 13px; min-height: 18px; margin-top: 6px; }
 .menu-item { display: block; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line); padding: 13px 4px; font-size: 15px; }
+select, input[type=datetime-local] { font: inherit; font-size: 15px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); }
+#aRoad { width: 100%; }
+.addr { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-top: 8px; align-items: center; font-size: 14px; }
+.addr label { display: flex; align-items: center; gap: 3px; }
+.addr input { width: 54px; font: inherit; font-size: 15px; padding: 7px 6px; border: 1px solid var(--line); border-radius: 8px; text-align: center; }
+#rAt { flex: 1; min-width: 0; }

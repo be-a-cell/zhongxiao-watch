@@ -54,10 +54,12 @@ export async function listReports() {
 }
 
 export async function addReport(r) {
-  const body = { action: "report", anon: anonId(), cat: r.cat, when: r.when, lat: r.lat, lon: r.lon };
+  const fields = ["cat", "at", "freq", "lat", "lon", "road", "lane", "alley", "no", "sub", "floor"];
+  const clean = Object.fromEntries(fields.map((k) => [k, r[k] ?? ""]));
+  const body = { action: "report", anon: anonId(), ...clean };
   if (!API_URL) {
     const list = readLocal();
-    const item = { id: "L" + Date.now().toString(36), created: new Date().toISOString(), metoo: 0, resolved: 0, called: 0, cat: r.cat, when: r.when, lat: r.lat, lon: r.lon };
+    const item = { id: "L" + Date.now().toString(36), created: new Date().toISOString(), metoo: 0, resolved: 0, called: 0, ...clean };
     list.push(item);
     writeLocal(list);
     return item;
