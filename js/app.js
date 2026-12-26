@@ -665,20 +665,7 @@ function update(dt, now) {
   S.cam.rot = wrapAng(S.cam.rot + wrapAng(target - S.cam.rot) * Math.min(1, dt * 5));
   if (S.view === "north" && Math.abs(S.cam.rot) < 0.001) S.cam.rot = 0;
 
-  // 騎樓偵測（任務、橫幅）
-  const na = nearestArcade(S.map.arcades, pl.x, pl.y);
-  const inArcade = na.arcade && na.dist <= ARCADE_ENTER_M ? na.arcade : null;
-  if (inArcade !== S.arcade) {
-    S.arcade = inArcade;
-    const b = $("arcadeBanner");
-    if (inArcade) {
-      b.textContent = `進入 ${inArcade.n}`;
-      b.classList.remove("hidden");
-      const key = inArcade.n + inArcade.pts[0].join(",");
-      if (!S.arcadesVisited.has(key)) { S.arcadesVisited.add(key); track("arcade"); }
-    } else b.classList.add("hidden");
-  }
-  const td = S.view === "fp" ? FP_DEG : 0;   // 騎樓不再傾斜，只用灰線標示
+  const td = S.view === "fp" ? FP_DEG : 0;
   S.tiltDeg += (td - S.tiltDeg) * Math.min(1, dt * 4);
   if (Math.abs(S.tiltDeg - td) < 0.05) S.tiltDeg = td;
   S.cam.anchorY = (screenAnchor() * innerHeight - S.box.t) / S.r.h;
@@ -1224,7 +1211,6 @@ function openMenu() {
   $("mAbout").onclick = () => { openSheet(`<h2>資料來源</h2>
     <p>${esc(S.map.attribution)}</p>
     <p class="muted">${esc(S.vil?.source || "")}</p>
-    <p class="muted">騎樓範圍為依道路與建物推算，可能與現場不同。</p>
     <p class="muted">${api.isOnline() ? "回報資料儲存於社區共用試算表。" : "單機模式：回報只存在這支手機。"}</p>
     <p><a href="privacy.html" target="_blank" rel="noopener">隱私權政策</a></p>
     <button class="btn wide alt" id="aClose">關閉</button>`); $("aClose").onclick = closeSheet; };
@@ -1373,7 +1359,7 @@ function openHelp() {
   openSheet(`
     <h2>怎麼玩</h2>
     <p>・開 <b>GPS</b>，角色會跟著你在汐止走；沒開就用左下搖桿或點地圖移動。兩指可縮放，縮小可看全區。</p>
-    <p>・平常是俯視地圖，灰線是騎樓。右上角切換：俯視、俯視跟著手機方向、第一人稱（房屋立體）。</p>
+    <p>・平常是俯視地圖，藍色虛線是你所在的里，淡紫框是學校。右上角切換：俯視、俯視跟著手機方向、第一人稱（房屋立體）。</p>
     <p>・看到問題按「＋ 回報」；沒問題可按「這裡平安」。同類別 5 公尺內會合併成同一件。</p>
     <p>・點圓點：按「我也遇到」或「我已關注」，打過電話按「我已通報」，處理好了按「已改善」。</p>
     <p>・自己的回報 ${CANCEL_HOURS} 小時內可以取消。</p>

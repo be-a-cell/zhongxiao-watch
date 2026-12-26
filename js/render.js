@@ -1,13 +1,11 @@
-// 地圖繪製：俯視平面圖（騎樓為灰線）。第一人稱時整張畫布用 CSS 透視傾斜，立體房屋另外畫。
+// 地圖繪製：俯視平面圖。第一人稱時整張畫布用 CSS 透視傾斜，立體房屋另外畫。
 // 汐止區分塊地圖：只下載畫面附近的分塊（data/chunks），離太遠的分塊會釋放，手機記憶體不會一直變大。
 // 縮小看全區時只畫電子地圖圖磚與里界。
 import { bbox } from "./geo.js";
 
-const AREA_COLOR = {
-  residential: "#e6e0d2", commercial: "#ecdcd2", industrial: "#ddd9e4", grass: "#c8e2b4", park: "#bfe0ad",
-  pitch: "#b3d9a3", water: "#9cc8ec", parking: "#dcdcdc", school: "#f2e6b8", cemetery: "#d0dac6",
-  railway: "#ddd2d2", plaza: "#e7e7d8", market: "#f0d2b4",
-};
+// 只有綠地與水面上色，其他土地使用不填色（畫面比較乾淨）；學校另外框範圍
+const AREA_COLOR = { grass: "#cfe5bd", park: "#c4e2b2", pitch: "#b9dca8", water: "#a9cfee" };
+const SCHOOL_FILL = "rgba(147,112,219,0.10)", SCHOOL_LINE = "rgba(126,87,194,0.55)";
 const ROAD_COLOR = { motorway: "#f6c26b", motorway_link: "#f6c26b", trunk: "#f6c26b", trunk_link: "#f6c26b", primary: "#fde8a8", primary_link: "#fde8a8" };
 const MINOR_ROAD = new Set(["footway", "path", "steps", "cycleway", "track", "service"]);
 const LAYERS = ["roads", "buildings", "areas", "rails", "streams", "arcades", "pois", "labels"];
@@ -240,10 +238,14 @@ export class MapRenderer {
     };
     // 還沒下載完的地方先用低一層的圖磚補
     const lower = this.zooms.filter((q) => q < z);
+    if (vector) ctx.filter = "grayscale(1)";
     if (lower.length) drawZ(lower[lower.length - 1], true);
+    ctx.filter = "none";
+    if (vector) ctx.filter = "grayscale(1)";
     drawZ(z, false);
+    ctx.filter = "none";
     if (vector) {
-      ctx.fillStyle = "rgba(239,236,227,0.6)";
+      ctx.fillStyle = "rgba(239,236,227,0.72)";
       ctx.fillRect(v.x0, v.y0, v.x1 - v.x0, v.y1 - v.y0);
     }
   }
@@ -280,8 +282,9 @@ export class MapRenderer {
     if (vector) {
       // 面
       for (const a of this.map.areas) {
-        if (!vis(a)) continue;
-        ctx.fillStyle = AREA_COLOR[a.k] || "#e0e0e0";
+        const c = AREA_COLOR[a.k];
+        if (!c || !vis(a)) continue;
+        ctx.fillStyle = c;
         path(a.pts, true); ctx.fill();
       }
       ctx.strokeStyle = "#8cc0ea"; ctx.lineCap = "round"; ctx.lineJoin = "round";
@@ -312,19 +315,9 @@ export class MapRenderer {
         path(r.pts); ctx.stroke();
       }
       ctx.setLineDash([]);
-
-      // 騎樓 / 室內人行道
-      if (v.s >= 0.9) {
-        for (const a of this.map.arcades) {
-          if (!vis(a)) continue;
-          // 騎樓：灰線（所在的騎樓較深）
-          ctx.strokeStyle = a === state.arcade ? "rgba(71,85,105,0.85)" : "rgba(100,116,139,0.6)";
-          ctx.lineWidth = Math.max(1.6, px * 2.5); path(a.pts); ctx.stroke();
-        }
-      }
     }
 
-    // 汐止區外調暗；里界細線，所在的里用藍色虛線
+    // 汐止區外調暗；里界黑色虛線，所在的里用藍色虛線
     if (this.town.length) {
       ctx.save();
       ctx.beginPath();
@@ -336,7 +329,7 @@ export class MapRenderer {
       ctx.strokeStyle = "#475569"; ctx.lineWidth = px * 2.5; ctx.beginPath(); ringsPath(this.town); ctx.stroke();
     }
     let hl = null;
-    ctx.strokeStyle = "rgba(30,41,59,0.6)"; ctx.lineWidth = px * 1.6; ctx.setLineDash([px * 7, px * 4]);
+    ctx.strokeStyle = "rgba(0,0,0,0.75)"; ctx.lineWidth = px * 1.8; ctx.setLineDash([px * 7, px * 4]);
     for (const vg of this.villages) {
       if (vg.name === this.highlight) { hl = vg; continue; }
       if (!vis(vg)) continue;
@@ -356,6 +349,16 @@ export class MapRenderer {
         path(bd.pts, true); ctx.fill(); ctx.stroke();
       }
     }
+    // 學校範圍：淡紫色透明框，蓋在建物上面
+    if (vector) {
+      ctx.fillStyle = SCHOOL_FILL; ctx.strokeStyle = SCHOOL_LINE; ctx.lineWidth = px * 2;
+      ctx.setLineDash([px * 6, px * 3]);
+      for (const a of this.map.areas) {
+        if (a.k !== "school" || !vis(a)) continue;
+        path(a.pts, true); ctx.fill(); ctx.stroke();
+      }
+      ctx.setLineDash([]);
+    }
 
     // 文字（固定螢幕大小）
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -364,10 +367,10 @@ export class MapRenderer {
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
       const drawn = [];
       for (const l of this.map.labels) {
-        if (!l.m && v.s < 2) continue;
+        if (!l.m && v.s < 1.6) continue;
         const { x: sx, y: sy } = this.toScreenV(v, l.x, l.y);
         if (sx < -80 || sx > this.w + 80 || sy < -20 || sy > this.h + 20) continue;
-        if (drawn.some((d) => d.n === l.n ? Math.hypot(d.x - sx, d.y - sy) < 220 : Math.hypot(d.x - sx, d.y - sy) < 40)) continue;
+        if (drawn.some((d) => d.n === l.n ? Math.hypot(d.x - sx, d.y - sy) < 170 : Math.hypot(d.x - sx, d.y - sy) < 36)) continue;
         drawn.push({ n: l.n, x: sx, y: sy });
         let ang = l.a + (cam.rot || 0);
         while (ang > Math.PI / 2) ang -= Math.PI;

@@ -211,7 +211,7 @@ export const ROLES = [
     id: "shop", name: "店家", head: "#f5d0a9", body: "#16a34a",
     titles: ["新開小店", "街角小店", "熱心店家", "騎樓好鄰居", "老字號", "商圈之光", "商圈會長", "汐止名店"],
     missions: [
-      { id: "s_arcade", text: "走進騎樓巡一段", type: "arcade", goal: 1 },
+      { id: "s_walk", text: "在店家附近巡 200 公尺", type: "walk", goal: 200 },
       { id: "s_clutter", text: "人行道雜物，回報或確認 1 件", type: "any", cat: "clutter", goal: 1 },
       { id: "s_safe", text: "店門口回報 1 次平安", type: "safe", goal: 1 },
       { id: "s_call", text: "打電話通報 1 件，按「我已通報」", type: "call", goal: 1 },
