@@ -13,14 +13,22 @@ const CANCEL_MS = CANCEL_HOURS * 3600000;
 // 每支手機一個固定的隨機 ID（例：ZX-7K3Q9P）。回報、確認、悄悄話都用它記錄。
 // 連結 Google 帳戶後，換手機登入同一帳戶會拿回同一個 ID。
 const ID_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // 去掉易混淆的 0/O/1/I
+// ID 同時存在 localStorage 與 cookie：只清掉其中一個時可以找回（無痕模式、換瀏覽器仍會是新 ID）。
+const ID_RE = /^ZX-[A-Z0-9]{6}$/;
+const cookieId = () => (document.cookie.match(/(?:^|; )cw_pid=(ZX-[A-Z0-9]{6})/) || [])[1] || "";
+export function setAnonId(id) {
+  localStorage.setItem("cw_pid", id);
+  document.cookie = `cw_pid=${id}; max-age=${5 * 365 * 86400}; path=/; SameSite=Lax; Secure`;
+}
 export function anonId() {
   let id = localStorage.getItem("cw_pid");
-  if (!id || !/^ZX-[A-Z0-9]{6}$/.test(id)) {
+  if (!id || !ID_RE.test(id)) id = cookieId();
+  if (!id) {
     const r = new Uint32Array(6);
     crypto.getRandomValues(r);
     id = "ZX-" + [...r].map((v) => ID_CHARS[v % ID_CHARS.length]).join("");
-    localStorage.setItem("cw_pid", id);
   }
+  if (localStorage.getItem("cw_pid") !== id || cookieId() !== id) setAnonId(id);
   return id;
 }
 
@@ -200,7 +208,7 @@ export async function linkGoogle(idToken, profile, progress) {
     d = await post({ action: "link", idToken, anon: anonId(), profile, progress });
   }
   // 帳戶已有 ID：這支手機改用同一個 ID（之後的回報、取消都接得上）
-  if (/^ZX-[A-Z0-9]{6}$/.test(d.anon || "")) localStorage.setItem("cw_pid", d.anon);
+  if (ID_RE.test(d.anon || "")) setAnonId(d.anon);
   setLink(d.token);
   return d;
 }

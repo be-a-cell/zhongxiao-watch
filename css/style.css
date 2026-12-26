@@ -182,3 +182,5 @@ select, input[type=datetime-local] { font: inherit; font-size: 15px; padding: 8p
 .sw.custom { display: flex; align-items: center; justify-content: center; background: #fff; font-size: 16px; overflow: hidden; }
 .sw.custom input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; }
 #gBtn { min-height: 44px; }
+.tag.unv { background: #fef3c7; color: #92400e; margin-left: 4px; }
+.linkbtn { border: 0; background: none; color: #2563eb; text-decoration: underline; font: inherit; padding: 0 2px; cursor: pointer; }

@@ -215,6 +215,8 @@ const lastOf = (r) => new Date(r.lastAt || r.created).getTime();
 // 改善後又有人回報 → 警報
 const isAlarm = (r) => Boolean(r.resolvedAt) && lastOf(r) > new Date(r.resolvedAt).getTime();
 const isResolved = (r) => Boolean(r.resolvedAt) && !isAlarm(r);
+// 未連結 Google 的人開的回報，還沒有人確認
+const isUnverified = (r) => r.unverified === true || r.verified === false;
 const people = (r) => 1 + (+r.merged || 0) + (+r.metoo || 0);
 
 // 畫面上要顯示的回報：資料或篩選有變動才重算（每 5 秒也重算一次，讓過期的淡出）
@@ -758,6 +760,7 @@ function render(now) {
         ctx.globalAlpha = 1;
       }
       if (r.pending) ctx.globalAlpha = 0.5 + 0.3 * Math.sin(t * 8);
+      else if (isUnverified(r)) ctx.globalAlpha = 0.55;
       ctx.fillStyle = c.color; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2.5;
       ctx.beginPath(); ctx.arc(s.x, s.y, rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     }
@@ -1206,6 +1209,7 @@ function openReportForm(draft) {
   const floors = ["", -2, -1, ...Array.from({ length: 30 }, (_, i) => i + 1)];
   openSheet(`
     <h2>回報</h2>
+    ${GOOGLE_CLIENT_ID && api.isOnline() && !api.getLink() ? `<p class="muted" id="rGuest">未連結 Google 每天可回報 3 筆，並標「未驗證」。<button class="linkbtn" id="rLink">連結</button></p>` : ""}
     <button class="btn wide safe" id="rSafe">✓ 這裡平安，沒有問題</button>
     <h3>或選擇問題類別</h3>
     <div class="grid" id="rCats">${CATEGORIES.map((c) => `<button class="opt ${d.cat === c.id ? "sel" : ""}" data-c="${c.id}"><span class="dot" style="background:${c.color}"></span>${c.name}</button>`).join("")}</div>
@@ -1242,6 +1246,7 @@ function openReportForm(draft) {
     $("rWhere").textContent = placeText(d.x, d.y, a);
   };
   for (const id of ["aRoad", "aLane", "aAlley", "aNo", "aSub", "aFloor"]) $(id).oninput = $(id).onchange = syncAddr;
+  if ($("rLink")) $("rLink").onclick = () => openProfile(false);
   $("rCats").onclick = (e) => {
     const b = e.target.closest("[data-c]"); if (!b) return;
     d.cat = b.dataset.c;
@@ -1378,10 +1383,11 @@ const channelText = (r) => {
 };
 
 function statusTag(r) {
-  if (isAlarm(r)) return '<span class="tag alarm">改善後又出現</span>';
-  if (isResolved(r)) return '<span class="tag done">已改善</span>';
-  if (+r.called > 0) return '<span class="tag">已通報</span>';
-  return "";
+  const u = isUnverified(r) ? '<span class="tag unv">未驗證</span>' : "";
+  if (isAlarm(r)) return '<span class="tag alarm">改善後又出現</span>' + u;
+  if (isResolved(r)) return '<span class="tag done">已改善</span>' + u;
+  if (+r.called > 0) return '<span class="tag">已通報</span>' + u;
+  return u;
 }
 
 function resolveText(r) {
