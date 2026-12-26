@@ -1578,7 +1578,7 @@ function waysText(c) {
 
 function smokerHtml(c) {
   if (!c.smoker) return "";
-  return `<details class="more"><summary>如果你是吸菸的人</summary>
+  return `<details class="more"><summary>如果你是吸菸的人，你是優秀的吸菸人嗎？</summary>
     <ul class="steps">${c.smoker.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>
     ${(c.smokerActions || []).map((a) => telRow(a.label, a.tel)).join("")}</details>`;
 }
@@ -1591,15 +1591,18 @@ function evidenceHtml(c, r) {
   const list = r.ev || [];
   const guide = c.evidence ? `<details class="more"><summary>怎麼留證據</summary>
     <ul class="steps">${EVIDENCE_GUIDE.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></details>` : "";
+  const priv = +r.evp ? `<p class="muted">另有 ${+r.evp} 件陳情用證據（含人臉或車牌，不公開）</p>` : "";
   const shown = list.length ? `<div class="evlist">${list.map((e) => e.t === "photo"
     ? `<a href="https://drive.google.com/file/d/${encodeURIComponent(e.f)}/view" target="_blank" rel="noopener"><img src="https://drive.google.com/thumbnail?id=${encodeURIComponent(e.f)}&sz=w400" alt="照片" loading="lazy"></a>`
     : `<a class="evfile" href="https://drive.google.com/file/d/${encodeURIComponent(e.f)}/view" target="_blank" rel="noopener">${e.t === "audio" ? "▶ 錄音" : "▶ 影片"}</a>`).join("")}</div>` : "";
   const up = api.isOnline() && !r.pending && !String(r.id).startsWith("tmp")
     ? `<button class="btn alt wide" id="dEvAdd">上傳照片／錄音／影片</button>
+       <label class="check"><input type="checkbox" id="dEvFace">含人臉或車牌（只在陳情時提供，不公開）</label>
        <input type="file" id="dEvFile" class="hidden" accept="image/*,audio/*,video/*">
        <p class="muted">審核通過後才會公開。照片 ${EVIDENCE_MB.photo} MB、錄音 ${EVIDENCE_MB.audio} MB、影片 ${EVIDENCE_MB.video} MB 以內。</p>` : "";
-  if (!guide && !shown && !up) return "";
-  return `<h3>證據${list.length ? `（${list.length}）` : ""}</h3>${guide}${shown}${up}`;
+  if (!guide && !shown && !priv && !up) return "";
+  const n = list.length + (+r.evp || 0);
+  return `<h3>證據${n ? `（${n}）` : ""}</h3>${guide}${shown}${priv}${up}`;
 }
 
 const readDataUrl = (f) => new Promise((ok, bad) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = () => bad(new Error("讀取檔案失敗")); fr.readAsDataURL(f); });
@@ -1613,8 +1616,9 @@ async function uploadEvidence(r, f) {
     let data = kind === "photo" ? await shrinkPhoto(f) : await readDataUrl(f);
     // 有些手機的錄音檔沒有標準格式名稱，依副檔名補上
     if (kind === "audio" && /^data:audio\/(x-)?m4a/.test(data)) data = data.replace(/^data:audio\/(x-)?m4a/, "data:audio/mp4");
-    await api.uploadEvidence(r.id, data);
-    toast(`${EV_NAME[kind]}已送出，審核通過後會顯示`);
+    const face = Boolean($("dEvFace")?.checked);
+    await api.uploadEvidence(r.id, data, face);
+    toast(face ? `${EV_NAME[kind]}已送出，只在陳情時提供` : `${EV_NAME[kind]}已送出，審核通過後會顯示`);
   } catch (e) { toast("上傳失敗：" + e.message); }
   if ($("dEvAdd")) { $("dEvAdd").disabled = false; $("dEvAdd").textContent = "上傳照片／錄音／影片"; }
 }
@@ -1666,6 +1670,7 @@ function complaintText(r) {
   const freqText = [["daily", "幾乎每天"], ["weekly", "每週數次"]].map(([id, name]) => freqN(id) ? `${freqN(id)} 筆表示${name}` : "").filter(Boolean).join("、");
   return `新北市汐止區${reportVillage(r)} ${formatAddr(r) || nearRoad(r.x, r.y)}（約 ${(+r.lat).toFixed(5)}, ${(+r.lon).toFixed(5)}）` +
     (r.lamp ? `路燈編號 ${r.lamp}，` : "") +
+    ((r.ev || []).length + (+r.evp || 0) ? `（另有照片或錄音 ${(r.ev || []).length + (+r.evp || 0)} 件可提供）` : "") +
     `近 30 天社區居民回報「${c.name}」共 ${n} 人次` +
     (r.at ? `，最近一次發生於 ${fmtTime(r.at)}` : "") +
     (top && list.length > 1 ? `，多在 ${top[0]} 時前後發生` : "") +

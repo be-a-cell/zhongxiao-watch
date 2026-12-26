@@ -168,9 +168,9 @@ export async function resolve(id, { method, person = "", personRole = "", photo 
 }
 
 // 上傳證據（照片、錄音、影片）：dataURL；審核通過後才會公開
-export async function uploadEvidence(id, data) {
+export async function uploadEvidence(id, data, face = false) {
   if (!API_URL) throw new Error("單機模式不能上傳");
-  return post({ action: "evidence", id, data, anon: anonId() });
+  return post({ action: "evidence", id, data, face: Boolean(face), anon: anonId() });
 }
 
 // 取消自己的回報（24 小時內）。回傳 { removed, report }
