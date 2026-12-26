@@ -31,17 +31,24 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
 .badge { font-size: 10px; margin-left: 6px; padding: 1px 5px; border: 1px solid currentColor; border-radius: 3px; opacity: 0.8; }
 .icon-btn { background: rgba(255,255,255,0.12); border: 0; color: #fff; border-radius: 6px; padding: 6px 9px; font-size: 13px; }
 
+/* 類別：左上角直排，畫面上顯示 5 個，其餘上下滑動；點一下切換要不要在地圖上顯示 */
 #legend {
-  position: fixed; z-index: 5; left: 0; right: 0;
-  top: calc(env(safe-area-inset-top) + 54px);
-  display: flex; gap: 6px; padding: 6px 8px; overflow-x: auto; scrollbar-width: none;
+  position: fixed; z-index: 5; left: 8px;
+  top: calc(env(safe-area-inset-top) + 58px);
+  display: flex; flex-direction: column; gap: 5px; padding: 4px;
+  max-height: calc(5 * 28px + 4 * 5px + 8px); overflow-y: auto; overscroll-behavior: contain;
+  scrollbar-width: none; touch-action: pan-y; cursor: grab;
+  background: rgba(255,253,247,0.55); border-radius: 12px;
+  -webkit-mask-image: linear-gradient(#000 85%, transparent); mask-image: linear-gradient(#000 85%, transparent);
 }
+#legend.end { -webkit-mask-image: none; mask-image: none; }
 #legend::-webkit-scrollbar { display: none; }
 .chip {
-  flex: none; display: flex; align-items: center; gap: 5px;
+  flex: none; display: flex; align-items: center; gap: 5px; height: 28px; box-sizing: border-box;
   background: var(--paper); border: 1px solid var(--line); border-radius: 14px;
-  padding: 4px 9px 4px 6px; font-size: 12px; box-shadow: 0 1px 2px rgba(0,0,0,0.08);
+  padding: 0 9px 0 6px; font-size: 12px; box-shadow: 0 1px 2px rgba(0,0,0,0.08); white-space: nowrap;
 }
+.chip .n { margin-left: auto; padding-left: 6px; }
 .chip.off { opacity: 0.4; }
 .chip .n { color: #8a8170; font-size: 11px; }
 .dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; flex: none; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,0.2); }
@@ -187,3 +194,5 @@ select, input[type=datetime-local] { font: inherit; font-size: 15px; padding: 8p
 body.joy-right #joystick { left: auto; right: 18px; }
 .menu-item.setting { display: flex; justify-content: space-between; align-items: center; padding: 9px 4px; }
 #bld3d { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
+.hours { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.tag.open { background: #dcfce7; color: #15803d; }

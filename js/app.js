@@ -4,6 +4,7 @@ import { MapRenderer, POI_STYLE, poiShown, drawPoiIcon, VEC_SCALE } from "./rend
 import { makeGeo, nearestArcade, polylineDist, pointInPoly, bbox, pointAlong, polyLength } from "./geo.js";
 import { drawSlime, drawBubble, roleIcon } from "./characters.js";
 import * as api from "./api.js";
+import { parseHours, hoursText, isOpenNow } from "./hours.js";
 import { loadProgress, saveProgress, missionsFor, record, levelOf, levelsFor, POINTS } from "./missions.js";
 
 const $ = (id) => document.getElementById(id);
@@ -57,6 +58,7 @@ async function init() {
     const manual = await (await fetch("data/arcades_manual.json")).json();
     S.r.addStatic("arcades", manual.map((a) => ({ n: a.n || "騎樓", pts: a.pts || a.latlon.map(([lat, lon]) => toXYArr(lat, lon)), src: "manual" })));
   } catch { /* 沒有手動檔就略過 */ }
+  try { S.hoursManual = await (await fetch("data/hours_manual.json")).json(); } catch { S.hoursManual = {}; }
   try {
     const extra = await (await fetch("data/pois_manual.json")).json();
     S.r.addStatic("pois", extra.map((p) => { const q = toXYArr(p.lat, p.lon); return { n: p.n, k: p.k, x: q[0], y: q[1] }; }));
@@ -83,6 +85,7 @@ async function init() {
   await devHooks();
   buildLegend();
   bindInput();
+  bindLegend();
   spawnNpcs();
   updateVillage(true);
   updateWho();
@@ -269,9 +272,28 @@ function buildLegend() {
     const b = document.createElement("button");
     b.className = "chip" + (S.filters.cats.has(c.id) ? "" : " off");
     b.innerHTML = `<span class="dot" style="background:${c.color}"></span>${c.name}<span class="n">${n}</span>`;
-    b.onclick = () => { S.filters.cats.has(c.id) ? S.filters.cats.delete(c.id) : S.filters.cats.add(c.id); buildLegend(); };
+    b.onclick = () => {
+      if (el.dragged) return;
+      S.filters.cats.has(c.id) ? S.filters.cats.delete(c.id) : S.filters.cats.add(c.id);
+      const top = el.scrollTop; buildLegend(); el.scrollTop = top;
+    };
     el.appendChild(b);
   }
+  legendFade();
+}
+// 類別清單：滑到底就不顯示下方淡出；滑鼠也能按住拖曳（手機用手指滑）
+function legendFade() { const el = $("legend"); el.classList.toggle("end", el.scrollTop + el.clientHeight >= el.scrollHeight - 2); }
+function bindLegend() {
+  const el = $("legend");
+  el.addEventListener("scroll", legendFade);
+  let y0 = null, t0 = 0;
+  el.addEventListener("pointerdown", (e) => { if (e.pointerType !== "mouse") return; y0 = e.clientY; t0 = el.scrollTop; el.dragged = false; });
+  addEventListener("pointermove", (e) => {
+    if (y0 == null) return;
+    if (Math.abs(e.clientY - y0) > 4) el.dragged = true;
+    el.scrollTop = t0 - (e.clientY - y0);
+  });
+  addEventListener("pointerup", () => { y0 = null; setTimeout(() => { el.dragged = false; }, 0); });
 }
 
 // ---------- 模式：GPS / 步行 ----------
@@ -512,7 +534,7 @@ function onTap(sx, sy) {
   }
   if (poi) {
     if (poi.k === "chief" || poi.k === "police") return openPlace(poi);
-    return toast(`${poi.n}・${POI_STYLE[poi.k]?.name || ""}`, POI_STYLE[poi.k]?.color);
+    return openPoi(poi);
   }
   for (const n of S.npcs) {
     const s = S.r.toScreenV(V, n.x, n.y);
@@ -948,7 +970,10 @@ function draw3D(t) {
     const cc = CAT[r.cat]; if (!cc) continue;
     const q = S.r.toScreenV(V, r.x, r.y);
     if (q.x < 0 || q.x > rw || q.y < 0 || q.y > rh) continue;
-    const a = scr(p3(q.x, q.y, 0)), b = scr(p3(q.x, q.y, 9 * V.s));
+    // 有填樓層的回報，標記放在那一層的高度（地下樓層貼地）
+    const fl = Number(r.floor) || 0;
+    const hM = fl >= 1 ? Math.max(2, (fl - 0.5) * FLOOR_M) : 2;
+    const a = scr(p3(q.x, q.y, 0)), b = scr(p3(q.x, q.y, hM * V.s));
     const res = isResolved(r), al = isAlarm(r);
     ctx.strokeStyle = "rgba(43,45,66,0.7)"; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
@@ -958,6 +983,12 @@ function draw3D(t) {
     ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(b[0], b[1], rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     ctx.globalAlpha = 1;
+    if (fl) {
+      const lab = fl < 0 ? `B${-fl}` : `${fl}樓`;
+      ctx.font = `11px "Cubic11", sans-serif`; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+      ctx.lineWidth = 3; ctx.strokeStyle = "rgba(255,255,255,0.95)"; ctx.strokeText(lab, b[0] + rad + 3, b[1]);
+      ctx.fillStyle = "#2b2d42"; ctx.fillText(lab, b[0] + rad + 3, b[1]);
+    }
     S.tap3d.push({ x: b[0], y: b[1], r: rad, r0: r });
   }
 }
@@ -1185,6 +1216,41 @@ function openMenu() {
   $("mClose").onclick = closeSheet;
 }
 
+// 營業時間：手動檔（data/hours_manual.json，以名稱為鍵）> OSM opening_hours > 派出所 24 小時
+const CHAIN_24 = /7-?eleven|統一超商|全家|familymart|萊爾富|hi-?life|ok ?mart|ok超商/i;
+function poiHours(poi) {
+  const M = S.hoursManual || {};
+  const raw = M[poi.n] || (poi.villages || []).map((v) => M[v + "辦公處"] || M[v]).find(Boolean) || poi.oh || (poi.k === "police" ? "24/7" : "");
+  const h = parseHours(raw);
+  if (h) return { text: hoursText(h), open: isOpenNow(h) };
+  if (raw) return { text: raw, open: null };
+  if (poi.k === "care" && CHAIN_24.test(poi.n)) return { text: "多為 24 小時", open: null };
+  return { text: poi.k === "chief" ? "未提供（可先打電話）" : "未提供", open: null };
+}
+function hoursHtml(poi) {
+  const h = poiHours(poi);
+  const tag = h.open === true ? '<span class="tag done open">營業中</span>' : h.open === false ? '<span class="tag alarm">休息中</span>' : "";
+  return `<p class="hours"><b>${poi.k === "police" || poi.k === "chief" ? "服務時間" : "營業時間"}</b> ${esc(h.text)} ${tag}</p>`;
+}
+const normTel = (t) => String(t || "").split(/[;,/]/)[0].replace(/^\+886\s*/, "0").replace(/\D/g, "");
+
+// 一般地標（診所、便利商店、學校…）：名稱、類別、營業時間、電話
+function openPoi(poi) {
+  const st = POI_STYLE[poi.k] || {};
+  openSheet(`
+    <h2><canvas id="pIcon" width="24" height="24"></canvas>${esc(poi.n)}</h2>
+    <p class="muted">${esc(st.name || "")}・距離你約 ${Math.round(Math.hypot(poi.x - S.player.x, poi.y - S.player.y))} 公尺</p>
+    ${hoursHtml(poi)}
+    ${poi.ph ? telRow("電話", normTel(poi.ph)) : ""}
+    <div class="row" style="margin-top:10px">
+      <button class="btn alt" id="pGo">在地圖上帶我去</button>
+      <button class="btn alt" id="pClose">關閉</button>
+    </div>`);
+  drawPoiIcon($("pIcon").getContext("2d"), poi.k, 12, 12, 10);
+  $("pGo").onclick = () => { S.route = { x: poi.x, y: poi.y }; S.follow = true; closeSheet(); };
+  $("pClose").onclick = closeSheet;
+}
+
 // 這一里的里長與管區派出所
 function openContacts(v) {
   const chief = chiefPoi(v);
@@ -1195,10 +1261,10 @@ function openContacts(v) {
   openSheet(`
     <h2>${esc(v)}・里長與派出所</h2>
     <h3>里長 ${esc(c?.name || "")}</h3>
-    ${c ? `<p class="muted">${esc(c.addr)}・${dist(chief)}</p>${telRow("市話", c.tel)}${telRow("手機", c.mobile)}` : "<p class=\"muted\">查無資料</p>"}
+    ${c ? `<p class="muted">${esc(c.addr)}・${dist(chief)}</p>${chief ? hoursHtml(chief) : ""}${telRow("市話", c.tel)}${telRow("手機", c.mobile)}` : "<p class=\"muted\">查無資料</p>"}
     ${chief ? `<button class="btn alt" id="cChief">帶我去里辦公處</button>` : ""}
     <h3>管區：${esc(st?.n || "")}</h3>
-    ${st ? `<p class="muted">${esc(st.addr)}・${dist(pol)}</p>${telRow(st.n, st.tel)}` : ""}
+    ${st ? `<p class="muted">${esc(st.addr)}・${dist(pol)}</p>${hoursHtml(pol)}${telRow(st.n, st.tel)}` : ""}
     ${telRow("緊急報案", "110")}
     ${pol ? `<button class="btn alt" id="cPolice">帶我去派出所</button>` : ""}
     <button class="btn wide alt" id="cClose">關閉</button>`);
@@ -1215,12 +1281,12 @@ function openPlace(poi) {
   let body = "";
   if (poi.k === "police") {
     const s = poi.station;
-    body = `<p>${esc(s.addr)}</p>${telRow(s.n, s.tel)}${telRow("緊急報案", "110")}`;
+    body = `<p>${esc(s.addr)}</p>${hoursHtml(poi)}${telRow(s.n, s.tel)}${telRow("緊急報案", "110")}`;
   } else {
     body = poi.villages.map((v) => {
       const c = S.vil.chiefs[v];
       return `<h3>${esc(v)}・里長 ${esc(c.name)}</h3><p class="muted">${esc(c.addr)}</p>${telRow("市話", c.tel)}${telRow("手機", c.mobile)}`;
-    }).join("");
+    }).join("") + hoursHtml(poi);
   }
   openSheet(`
     <h2><canvas id="pIcon" width="24" height="24"></canvas>${esc(poi.n)}</h2>
@@ -1837,5 +1903,5 @@ async function devHooks() {
 window.__cw = S; // 方便除錯 / 測試
 window.__cwt = { unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
   visibleReports, villageAt, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
-  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, setScale, contactRows, complaintText, placeText, render, buildLegend };
+  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, setScale, contactRows, complaintText, placeText, render, buildLegend };
 init();
