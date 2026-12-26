@@ -99,7 +99,7 @@ const distM = (a, b) => Math.hypot((a.lat - b.lat) * 110574, (a.lon - b.lon) * 1
 
 // 回傳 { report, merged }
 export async function addReport(r) {
-  const fields = ["cat", "at", "freq", "lat", "lon", "road", "lane", "alley", "no", "sub", "floor", "village"];
+  const fields = ["cat", "at", "freq", "lat", "lon", "road", "lane", "alley", "no", "sub", "floor", "village", "lamp"];
   const clean = Object.fromEntries(fields.map((k) => [k, r[k] ?? ""]));
   if (!API_URL) {
     const list = readLocal();
@@ -165,6 +165,12 @@ export async function resolve(id, { method, person = "", personRole = "", photo 
   }
   const data = await post({ action: "resolve", id, method, person, personRole, photo, anon: anonId() });
   return data.report;
+}
+
+// 上傳證據（照片、錄音、影片）：dataURL；審核通過後才會公開
+export async function uploadEvidence(id, data) {
+  if (!API_URL) throw new Error("單機模式不能上傳");
+  return post({ action: "evidence", id, data, anon: anonId() });
 }
 
 // 取消自己的回報（24 小時內）。回傳 { removed, report }

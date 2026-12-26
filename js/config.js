@@ -38,9 +38,18 @@ export const CATEGORIES = [
     actions: [
       { label: "新北市民專線（衛生局）", tel: "1999" },
       { label: "國健署菸害申訴專線", tel: "0800531531" },
+      { label: "新北市長信箱（線上陳情）", url: "https://service.ntpc.gov.tw/contact/Index.action" },
       { local: "committee" }, { local: "chief" },
-      { label: "戒菸專線（想戒菸的人）", tel: "0800636363" },
     ],
+    // 給吸菸的人：不是要大家戒菸，而是減少別人吸到二手菸
+    smoker: [
+      "定點吸菸，不要邊走邊抽。",
+      "先看風向，站在別人的下風處。",
+      "避開學校、醫院、托嬰中心、公園遊戲區、騎樓與住家窗邊。",
+      "附近有設吸菸區，就到吸菸區抽。",
+      "菸蒂熄滅後丟進垃圾桶。",
+    ],
+    smokerActions: [{ label: "戒菸專線（想戒菸時）", tel: "0800636363" }],
   },
   {
     id: "dog", name: "狗吠", color: "#f97316",
@@ -54,8 +63,10 @@ export const CATEGORIES = [
       { local: "police" },
       { label: "動保處（不當飼養、虐待）", tel: "0229596353" },
       { label: "新北市民專線", tel: "1999" },
+      { label: "新北市長信箱（線上陳情）", url: "https://service.ntpc.gov.tw/contact/Index.action" },
       { local: "committee" }, { local: "chief" },
     ],
+    evidence: true,
   },
   {
     id: "noise", name: "噪音", color: "#ef4444",
@@ -70,8 +81,10 @@ export const CATEGORIES = [
       { label: "夜間喧嘩報案", tel: "110" },
       { local: "police" },
       { label: "環境部公害陳情專線", tel: "0800066666" },
+      { label: "新北市長信箱（線上陳情）", url: "https://service.ntpc.gov.tw/contact/Index.action" },
       { local: "committee" },
     ],
+    evidence: true,
   },
   {
     id: "light", name: "路燈昏暗", color: "#eab308",
@@ -99,6 +112,7 @@ export const CATEGORIES = [
       { local: "police" },
       { label: "新北市民專線（環保局）", tel: "1999" },
       { label: "有危險請報案", tel: "110" },
+      { label: "新北市長信箱（線上陳情）", url: "https://service.ntpc.gov.tw/contact/Index.action" },
       { local: "chief" },
     ],
   },
@@ -142,6 +156,7 @@ export const CATEGORIES = [
     ],
     actions: [
       { label: "新北市民專線（違建查報）", tel: "1999" },
+      { label: "新北市長信箱（線上陳情）", url: "https://service.ntpc.gov.tw/contact/Index.action" },
       { local: "chief" },
     ],
   },
@@ -151,6 +166,7 @@ export const CATEGORIES = [
     steps: ["坑洞、積水、號誌故障等：打 1999 由市府相關單位處理。"],
     actions: [
       { label: "新北市民專線", tel: "1999" },
+      { label: "新北市長信箱（線上陳情）", url: "https://service.ntpc.gov.tw/contact/Index.action" },
       { local: "chief" },
     ],
   },
@@ -165,7 +181,16 @@ export const FREQ_OPTIONS = [
 ];
 
 // 通報管道（按「我已通報」時選）
-export const CALL_CHANNELS = ["里長", "1999", "110", "派出所", "線上檢舉", "其他"];
+export const CALL_CHANNELS = ["里長", "1999", "110", "派出所", "市長信箱", "線上檢舉", "其他"];
+
+// 怎麼留證據（狗吠、噪音等生活問題）
+export const EVIDENCE_GUIDE = [
+  "錄音：iPhone 用「語音備忘錄」，Android 用「錄音機」，每次錄 1～3 分鐘，檔案會自動記錄日期時間。",
+  "照片、影片加時間浮水印：Android 多數在相機「設定 → 浮水印」開啟日期時間（三星、小米、OPPO、vivo 等）；iPhone 相機沒有內建，可用「Timestamp Camera」這類 App，或在照片資訊裡看拍攝時間。",
+  "同時記下日期、幾點到幾點、持續多久，累積一兩週的紀錄最有說服力。",
+  "只錄聲音或拍現場，不要拍到人臉、車牌或別人家裡。",
+];
+export const EVIDENCE_MB = { photo: 3, audio: 6, video: 12 };   // 上傳大小上限（與 Code.gs 相同）
 
 // 改善方式：照片證明、正式文件要附照片；口頭宣導要有負責人
 export const RESOLVE_METHODS = [

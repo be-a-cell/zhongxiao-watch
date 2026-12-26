@@ -1,5 +1,5 @@
 import { APP_TITLE, CATEGORIES, FREQ_OPTIONS, ROLES, LOCAL_CONTACTS, NEAR_ALERT_M, ARCADE_ENTER_M, CALL_CHANNELS, RESOLVE_METHODS, PERSON_ROLES, CANCEL_HOURS,
-  HOME_VILLAGE, GOOGLE_CLIENT_ID, BODY_COLORS, SPONSOR_URL } from "./config.js";
+  HOME_VILLAGE, GOOGLE_CLIENT_ID, BODY_COLORS, SPONSOR_URL, EVIDENCE_GUIDE, EVIDENCE_MB } from "./config.js";
 import { MapRenderer, POI_STYLE, poiShown, drawPoiIcon, VEC_SCALE } from "./render.js";
 import { makeGeo, nearestArcade, polylineDist, pointInPoly, bbox, pointAlong, polyLength } from "./geo.js";
 import { drawSlime, drawBubble, roleIcon } from "./characters.js";
@@ -1449,6 +1449,10 @@ function openReportForm(draft) {
     <button class="btn wide safe" id="rSafe">✓ 這裡平安，沒有問題</button>
     <h3>或選擇問題類別</h3>
     <div class="grid" id="rCats">${CATEGORIES.map((c) => `<button class="opt ${d.cat === c.id ? "sel" : ""}" data-c="${c.id}"><span class="dot" style="background:${c.color}"></span>${c.name}</button>`).join("")}</div>
+    <div id="rLampBox" class="${d.cat === "light" ? "" : "hidden"}">
+      <h3>路燈編號（選填）</h3>
+      <input id="rLamp" maxlength="20" autocapitalize="characters" placeholder="燈桿上的編號牌" value="${esc(d.lamp || "")}">
+    </div>
     <h3>位置</h3>
     <div class="row"><button class="seg ${d.picked ? "" : "sel"}" id="rHere">我現在的位置</button><button class="seg ${d.picked ? "sel" : ""}" id="rPick">在地圖上選</button></div>
     <h3>地址（可修改）</h3>
@@ -1487,7 +1491,13 @@ function openReportForm(draft) {
     const b = e.target.closest("[data-c]"); if (!b) return;
     d.cat = b.dataset.c;
     [...$("rCats").children].forEach((x) => x.classList.toggle("sel", x === b));
+    $("rLampBox").classList.toggle("hidden", d.cat !== "light");
     $("rSend").disabled = false;
+  };
+  $("rLamp").oninput = () => {
+    const v = $("rLamp").value.toUpperCase().replace(/[^A-Z0-9-]/g, "");
+    if ($("rLamp").value !== v) $("rLamp").value = v;
+    d.lamp = v;
   };
   $("rFreq").onclick = (e) => { const f = e.target.dataset.f; if (!f) return; d.freq = f; [...$("rFreq").children].forEach((x) => x.classList.toggle("sel", x === e.target)); };
   $("rAt").onchange = () => { d.at = $("rAt").value; };
@@ -1520,7 +1530,8 @@ function openReportForm(draft) {
     if (at.getTime() < Date.now() - 365 * 86400000) { $("rErr").textContent = "只能回報一年內的事"; return; }
     const ll = S.geo.toLatLon(d.x, d.y);
     const body = { cat: d.cat, at: at.toISOString(), freq: d.freq, lat: +ll.lat.toFixed(6), lon: +ll.lon.toFixed(6),
-      road: a.road, lane: a.lane, alley: a.alley, no: a.no, sub: a.sub, floor: a.floor, village: villageAt(d.x, d.y) };
+      road: a.road, lane: a.lane, alley: a.alley, no: a.no, sub: a.sub, floor: a.floor, village: villageAt(d.x, d.y),
+      lamp: d.cat === "light" ? d.lamp || "" : "" };
     // 先關面板、先在地圖上放一個點，後台回覆後再換成正式資料
     const tmpId = "tmp" + Date.now();
     const now = new Date().toISOString();
@@ -1557,6 +1568,55 @@ function ago(iso) {
 function telRow(label, tel) {
   if (!tel) return "";
   return `<a class="tel" href="tel:${esc(tel)}">${esc(label)}<b>${formatTel(tel)}</b></a>`;
+}
+
+// 這一類可以怎麼通報：電話、線上
+function waysText(c) {
+  const tel = c.actions.some((a) => a.tel || a.local), web = c.actions.some((a) => a.url);
+  return tel && web ? "可打電話，也可線上陳情" : web ? "可線上陳情" : "只能打電話通報";
+}
+
+function smokerHtml(c) {
+  if (!c.smoker) return "";
+  return `<details class="more"><summary>如果你是吸菸的人</summary>
+    <ul class="steps">${c.smoker.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>
+    ${(c.smokerActions || []).map((a) => telRow(a.label, a.tel)).join("")}</details>`;
+}
+
+const EV_NAME = { photo: "照片", audio: "錄音", video: "影片" };
+const evKind = (type) => /^image\//.test(type) ? "photo" : /^audio\//.test(type) ? "audio" : /^video\//.test(type) ? "video" : "";
+
+// 證據：教怎麼留證據、審核通過的照片錄音影片、上傳按鈕
+function evidenceHtml(c, r) {
+  const list = r.ev || [];
+  const guide = c.evidence ? `<details class="more"><summary>怎麼留證據</summary>
+    <ul class="steps">${EVIDENCE_GUIDE.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></details>` : "";
+  const shown = list.length ? `<div class="evlist">${list.map((e) => e.t === "photo"
+    ? `<a href="https://drive.google.com/file/d/${encodeURIComponent(e.f)}/view" target="_blank" rel="noopener"><img src="https://drive.google.com/thumbnail?id=${encodeURIComponent(e.f)}&sz=w400" alt="照片" loading="lazy"></a>`
+    : `<a class="evfile" href="https://drive.google.com/file/d/${encodeURIComponent(e.f)}/view" target="_blank" rel="noopener">${e.t === "audio" ? "▶ 錄音" : "▶ 影片"}</a>`).join("")}</div>` : "";
+  const up = api.isOnline() && !r.pending && !String(r.id).startsWith("tmp")
+    ? `<button class="btn alt wide" id="dEvAdd">上傳照片／錄音／影片</button>
+       <input type="file" id="dEvFile" class="hidden" accept="image/*,audio/*,video/*">
+       <p class="muted">審核通過後才會公開。照片 ${EVIDENCE_MB.photo} MB、錄音 ${EVIDENCE_MB.audio} MB、影片 ${EVIDENCE_MB.video} MB 以內。</p>` : "";
+  if (!guide && !shown && !up) return "";
+  return `<h3>證據${list.length ? `（${list.length}）` : ""}</h3>${guide}${shown}${up}`;
+}
+
+const readDataUrl = (f) => new Promise((ok, bad) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = () => bad(new Error("讀取檔案失敗")); fr.readAsDataURL(f); });
+
+async function uploadEvidence(r, f) {
+  const kind = evKind(f.type);
+  if (!kind) return toast("只接受照片、錄音或影片");
+  if (kind !== "photo" && f.size > EVIDENCE_MB[kind] * 1024 * 1024) return toast(`${EV_NAME[kind]}最大 ${EVIDENCE_MB[kind]} MB`);
+  $("dEvAdd").disabled = true; $("dEvAdd").textContent = "上傳中…";
+  try {
+    let data = kind === "photo" ? await shrinkPhoto(f) : await readDataUrl(f);
+    // 有些手機的錄音檔沒有標準格式名稱，依副檔名補上
+    if (kind === "audio" && /^data:audio\/(x-)?m4a/.test(data)) data = data.replace(/^data:audio\/(x-)?m4a/, "data:audio/mp4");
+    await api.uploadEvidence(r.id, data);
+    toast(`${EV_NAME[kind]}已送出，審核通過後會顯示`);
+  } catch (e) { toast("上傳失敗：" + e.message); }
+  if ($("dEvAdd")) { $("dEvAdd").disabled = false; $("dEvAdd").textContent = "上傳照片／錄音／影片"; }
 }
 
 const stepsHtml = (c) => c.steps ? `<ol class="steps">${c.steps.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>` : `<p>${esc(c.tips)}</p>`;
@@ -1605,6 +1665,7 @@ function complaintText(r) {
   const freqN = (id) => list.filter((o) => o.freq === id).length;
   const freqText = [["daily", "幾乎每天"], ["weekly", "每週數次"]].map(([id, name]) => freqN(id) ? `${freqN(id)} 筆表示${name}` : "").filter(Boolean).join("、");
   return `新北市汐止區${reportVillage(r)} ${formatAddr(r) || nearRoad(r.x, r.y)}（約 ${(+r.lat).toFixed(5)}, ${(+r.lon).toFixed(5)}）` +
+    (r.lamp ? `路燈編號 ${r.lamp}，` : "") +
     `近 30 天社區居民回報「${c.name}」共 ${n} 人次` +
     (r.at ? `，最近一次發生於 ${fmtTime(r.at)}` : "") +
     (top && list.length > 1 ? `，多在 ${top[0]} 時前後發生` : "") +
@@ -1646,13 +1707,17 @@ function openDetail(r) {
   openSheet(`
     <h2><span class="dot" style="background:${isResolved(r) ? "#cbd5e1" : c.color}"></span>${c.name}${statusTag(r)}</h2>
     <p>${esc(placeText(r.x, r.y, r))}</p>
+    ${r.lamp ? `<p>路燈編號 <b>${esc(r.lamp)}</b></p>` : ""}
     <p class="muted">${[esc(v), r.at ? "最近發生 " + fmtTime(r.at) : "", freq, people(r) + " 人次", ago(r.lastAt || r.created) + "回報"].filter(Boolean).join("・")}</p>
     <div class="stats" id="dVotes">${vbtn("metoo", "我也遇到", +r.metoo || 0)}${vbtn("watch", "我已關注", +r.watch || 0)}${vbtn("called", "我已通報", +r.called || 0)}${resolveBtn}</div>
     ${+r.called > 0 ? `<div class="box" id="dCalls"><b>通報紀錄</b>・${esc(channelText(r))}</div>` : ""}
     ${resolveText(r)}
     <h3>處理方式</h3>
+    <p class="muted">${waysText(c)}</p>
     ${stepsHtml(c)}
     ${contactRows(c, r)}
+    ${smokerHtml(c)}
+    ${evidenceHtml(c, r)}
     <div class="row" style="margin-top:10px">
       <button class="btn alt" id="dCopy">複製陳情內容</button>
       <button class="btn alt" id="dGo">在地圖上帶我去</button>
@@ -1694,6 +1759,10 @@ function openDetail(r) {
     catch { prompt("複製以下內容", text); }
   };
   $("dWhisper").onclick = () => openWhisper(r);
+  if ($("dEvFile")) {
+    $("dEvAdd").onclick = () => $("dEvFile").click();
+    $("dEvFile").onchange = () => { const f = $("dEvFile").files[0]; if (f) uploadEvidence(r, f); };
+  }
   $("dGo").onclick = () => { S.route = { x: r.x, y: r.y }; S.follow = true; closeSheet(); };
   if ($("dCalls")) $("dCalls").onclick = () => openCallLog(r);
   let armed = false;
@@ -1913,5 +1982,5 @@ async function devHooks() {
 window.__cw = S; // 方便除錯 / 測試
 window.__cwt = { unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
   visibleReports, villageAt, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
-  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend };
+  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet };
 init();
