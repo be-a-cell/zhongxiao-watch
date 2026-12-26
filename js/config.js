@@ -8,6 +8,9 @@ export const HOME_VILLAGE = "忠孝里";
 
 // Google 登入用戶端 ID（連結帳戶備份等級與外觀用，見 docs/部署說明.md）；留空 = 不顯示連結按鈕
 // 要和 backend/Code.gs 的 GOOGLE_CLIENT_ID 一樣
+// 贊助：網頁版選單的「贊助」連到這裡（例：綠界、PayPal、Buy Me a Coffee 的贊助頁）；留空 = 不顯示。
+// Google Play 版不顯示（Play 規定 App 內贊助要用 Play 付款）。
+export const SPONSOR_URL = "";
 export const GOOGLE_CLIENT_ID = "";
 
 // 衣服顏色（另外可自訂）

@@ -1,5 +1,5 @@
 import { APP_TITLE, CATEGORIES, FREQ_OPTIONS, ROLES, LOCAL_CONTACTS, NEAR_ALERT_M, ARCADE_ENTER_M, CALL_CHANNELS, RESOLVE_METHODS, PERSON_ROLES, CANCEL_HOURS,
-  HOME_VILLAGE, GOOGLE_CLIENT_ID, BODY_COLORS } from "./config.js";
+  HOME_VILLAGE, GOOGLE_CLIENT_ID, BODY_COLORS, SPONSOR_URL } from "./config.js";
 import { MapRenderer, POI_STYLE, poiShown, drawPoiIcon, VEC_SCALE } from "./render.js";
 import { makeGeo, nearestArcade, polylineDist, pointInPoly, bbox, pointAlong, polyLength } from "./geo.js";
 import { drawSlime, drawBubble, roleIcon } from "./characters.js";
@@ -39,6 +39,17 @@ const S = {
   joy: { x: 0, y: 0 }, keys: new Set(),
   npcs: [], bubble: null, alerted: new Set(), walkAcc: 0, fx: null, pins: [], curVil: "",
 };
+
+// Google Play 版（TWA）：從 App 開啟時網址帶 ?src=twa，或 referrer 是 android-app://
+const IS_APP = (() => {
+  try {
+    if (new URLSearchParams(location.search).get("src") === "twa" || document.referrer.startsWith("android-app://")) sessionStorage.setItem("cw_twa", "1");
+    return sessionStorage.getItem("cw_twa") === "1";
+  } catch { return false; }
+})();
+if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "127.0.0.1" || location.hostname === "localhost")) {
+  addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+}
 
 // ---------- 啟動 ----------
 async function init() {
@@ -1194,8 +1205,10 @@ function openMenu() {
     <button class="menu-item" id="mHelp">怎麼玩</button>
     <button class="menu-item" id="mIcons">圖示說明</button>
     <button class="menu-item" id="mAbout">資料來源</button>
+    ${SPONSOR_URL && !IS_APP ? `<button class="menu-item" id="mSponsor">贊助</button>` : ""}
     <button class="btn wide alt" id="mClose">關閉</button>`);
   $("mWhisper").onclick = () => openWhisper();
+  if ($("mSponsor")) $("mSponsor").onclick = openSponsor;
   $("mChief").onclick = () => openContacts(S.curVil || HOME_VILLAGE);
   document.querySelectorAll("[data-joy]").forEach((b) => (b.onclick = () => {
     S.settings.joy = b.dataset.joy;
@@ -1212,6 +1225,7 @@ function openMenu() {
     <p class="muted">${esc(S.vil?.source || "")}</p>
     <p class="muted">騎樓範圍為依道路與建物推算，可能與現場不同。</p>
     <p class="muted">${api.isOnline() ? "回報資料儲存於社區共用試算表。" : "單機模式：回報只存在這支手機。"}</p>
+    <p><a href="privacy.html" target="_blank" rel="noopener">隱私權政策</a></p>
     <button class="btn wide alt" id="aClose">關閉</button>`); $("aClose").onclick = closeSheet; };
   $("mClose").onclick = closeSheet;
 }
@@ -1249,6 +1263,15 @@ function openPoi(poi) {
   drawPoiIcon($("pIcon").getContext("2d"), poi.k, 12, 12, 10);
   $("pGo").onclick = () => { S.route = { x: poi.x, y: poi.y }; S.follow = true; closeSheet(); };
   $("pClose").onclick = closeSheet;
+}
+
+function openSponsor() {
+  openSheet(`
+    <h2>贊助</h2>
+    <p>支持汐止巡守地圖持續更新。</p>
+    <a class="btn wide" id="spGo" href="${esc(SPONSOR_URL)}" target="_blank" rel="noopener noreferrer">前往贊助頁</a>
+    <button class="btn wide alt" id="spClose">關閉</button>`);
+  $("spClose").onclick = closeSheet;
 }
 
 // 這一里的里長與管區派出所
@@ -1903,5 +1926,5 @@ async function devHooks() {
 window.__cw = S; // 方便除錯 / 測試
 window.__cwt = { unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
   visibleReports, villageAt, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
-  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, setScale, contactRows, complaintText, placeText, render, buildLegend };
+  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend };
 init();
