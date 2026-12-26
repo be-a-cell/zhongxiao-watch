@@ -172,48 +172,66 @@ export const RESOLVE_METHODS = [
 ];
 export const PERSON_ROLES = ["里長", "里幹事", "管委會", "警察", "店家", "居民", "其他"];
 
-// 角色（扮演居民）。每個角色有外觀與每日任務。
+// 角色（扮演居民）。每個角色有外觀、每日任務與等級稱號（8 級，經驗門檻見 missions.js）。
 export const ROLES = [
   {
     id: "resident", name: "居民", head: "#f5d0a9", body: "#1f2937",
+    titles: ["菜鳥市民", "見習鄰居", "熱心鄰居", "好厝邊", "社區幫手", "街坊之星", "社區守護者", "汐止傳奇"],
     missions: [
-      { id: "report1", text: "回報 1 件社區問題", type: "report", goal: 1 },
-      { id: "confirm2", text: "確認 2 件別人的回報", type: "confirm", goal: 2 },
+      { id: "r_report", text: "回報 1 件社區問題", type: "report", goal: 1 },
+      { id: "r_confirm", text: "確認 2 件別人的回報", type: "confirm", goal: 2 },
+      { id: "r_safe", text: "回報 1 次「這裡平安」", type: "safe", goal: 1 },
+      { id: "r_walk", text: "在家附近走 200 公尺", type: "walk", goal: 200 },
     ],
   },
   {
     id: "patrol", name: "巡守隊", head: "#f5d0a9", body: "#f59e0b",
+    titles: ["見習隊員", "巡守隊員", "夜巡隊員", "資深隊員", "小隊長", "分隊長", "巡守隊長", "汐止守護神"],
     missions: [
-      { id: "walk500", text: "巡守步行 500 公尺", type: "walk", goal: 500 },
-      { id: "confirm3", text: "確認 3 件回報", type: "confirm", goal: 3 },
+      { id: "p_walk", text: "巡守步行 800 公尺", type: "walk", goal: 800 },
+      { id: "p_safe", text: "巡過的地方回報 2 次平安", type: "safe", goal: 2 },
+      { id: "p_watch", text: "關注 3 件回報", type: "watch", goal: 3 },
+      { id: "p_gang", text: "回報或確認 1 件治安疑慮", type: "any", cat: "gang", goal: 1 },
     ],
   },
   {
     id: "parent", name: "家長", head: "#f5d0a9", body: "#2563eb",
+    titles: ["新手爸媽", "接送家長", "路隊志工", "愛心家長", "家長會委員", "通學路守護者", "校園守護者", "汐止好爸媽"],
     missions: [
-      { id: "visitSchool", text: "走到任一所學校附近", type: "visit", target: "school", goal: 1 },
-      { id: "light1", text: "檢查上學路的路燈並回報 1 件", type: "report", cat: "light", goal: 1 },
+      { id: "f_school", text: "走到任一所學校附近", type: "visit", target: "school", goal: 1 },
+      { id: "f_light", text: "檢查上學路的路燈，回報或確認 1 件", type: "any", cat: "light", goal: 1 },
+      { id: "f_parking", text: "通學路上的違停，回報或確認 1 件", type: "any", cat: "parking", goal: 1 },
+      { id: "f_walk", text: "陪孩子走 300 公尺", type: "walk", goal: 300 },
     ],
   },
   {
     id: "shop", name: "店家", head: "#f5d0a9", body: "#16a34a",
+    titles: ["新開小店", "街角小店", "熱心店家", "騎樓好鄰居", "老字號", "商圈之光", "商圈會長", "汐止名店"],
     missions: [
-      { id: "arcade", text: "走進騎樓巡一段", type: "arcade", goal: 1 },
-      { id: "clutter1", text: "回報或確認 1 件人行道雜物", type: "any", cat: "clutter", goal: 1 },
+      { id: "s_arcade", text: "走進騎樓巡一段", type: "arcade", goal: 1 },
+      { id: "s_clutter", text: "人行道雜物，回報或確認 1 件", type: "any", cat: "clutter", goal: 1 },
+      { id: "s_safe", text: "店門口回報 1 次平安", type: "safe", goal: 1 },
+      { id: "s_call", text: "打電話通報 1 件，按「我已通報」", type: "call", goal: 1 },
     ],
   },
   {
     id: "walker", name: "遛狗人", head: "#f5d0a9", body: "#a16207",
+    titles: ["新手狗主人", "散步常客", "文明狗主人", "巷弄熟面孔", "毛孩模範生", "散步達人", "街區守望者", "汐止好狗主"],
     missions: [
-      { id: "walk300", text: "散步 300 公尺", type: "walk", goal: 300 },
-      { id: "report1", text: "回報 1 件社區問題", type: "report", goal: 1 },
+      { id: "w_walk", text: "散步 500 公尺", type: "walk", goal: 500 },
+      { id: "w_dog", text: "狗吠，回報或確認 1 件", type: "any", cat: "dog", goal: 1 },
+      { id: "w_smoke", text: "散步路上的二手菸，回報或確認 1 件", type: "any", cat: "smoke", goal: 1 },
+      { id: "w_safe", text: "回報 1 次平安", type: "safe", goal: 1 },
     ],
   },
   {
     id: "student", name: "學生", head: "#f5d0a9", body: "#dc2626",
+    titles: ["新生", "上學小尖兵", "路隊長", "班級幹部", "糾察隊", "模範生", "學生會長", "汐止小英雄"],
     missions: [
-      { id: "walk200", text: "放學路上走 200 公尺", type: "walk", goal: 200 },
-      { id: "confirm1", text: "確認 1 件回報", type: "confirm", goal: 1 },
+      { id: "t_school", text: "走到任一所學校附近", type: "visit", target: "school", goal: 1 },
+      { id: "t_walk", text: "放學路上走 200 公尺", type: "walk", goal: 200 },
+      { id: "t_noise", text: "噪音，回報或確認 1 件", type: "any", cat: "noise", goal: 1 },
+      { id: "t_confirm", text: "確認 1 件回報", type: "confirm", goal: 1 },
     ],
   },
 ];

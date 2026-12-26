@@ -1,7 +1,7 @@
-// 地圖繪製：俯視為主；tilt > 0 時建物長出牆面、騎樓出現柱子（配合 CSS 透視傾斜）。
+// 地圖繪製：俯視平面圖（騎樓為灰線）。第一人稱時整張畫布用 CSS 透視傾斜，立體房屋另外畫。
 // 汐止區分塊地圖：只下載畫面附近的分塊（data/chunks），離太遠的分塊會釋放，手機記憶體不會一直變大。
 // 縮小看全區時只畫電子地圖圖磚與里界。
-import { bbox, polyLength, pointAlong } from "./geo.js";
+import { bbox } from "./geo.js";
 
 const AREA_COLOR = {
   residential: "#e6e0d2", commercial: "#ecdcd2", industrial: "#ddd9e4", grass: "#c8e2b4", park: "#bfe0ad",
@@ -277,7 +277,6 @@ export class MapRenderer {
 
     this.drawTiles(v, vector);
 
-    const deg = state.tiltDeg || 0;
     if (vector) {
       // 面
       for (const a of this.map.areas) {
@@ -315,11 +314,12 @@ export class MapRenderer {
       ctx.setLineDash([]);
 
       // 騎樓 / 室內人行道
-      if (v.s >= 1.2) {
+      if (v.s >= 0.9) {
         for (const a of this.map.arcades) {
           if (!vis(a)) continue;
-          ctx.strokeStyle = a === state.arcade ? "rgba(234,88,12,0.55)" : "rgba(180,120,70,0.28)";
-          ctx.lineWidth = 3.2; path(a.pts); ctx.stroke();
+          // 騎樓：灰線（所在的騎樓較深）
+          ctx.strokeStyle = a === state.arcade ? "rgba(71,85,105,0.85)" : "rgba(100,116,139,0.6)";
+          ctx.lineWidth = Math.max(1.6, px * 2.5); path(a.pts); ctx.stroke();
         }
       }
     }
@@ -348,55 +348,12 @@ export class MapRenderer {
     }
     ctx.setLineDash([]);
 
-    // 建物（傾斜時長出牆面，牆面朝螢幕上方長）
-    const k = deg > 0.5 ? 0.6 * Math.tan((deg * Math.PI) / 180) : 0;
+    // 建物（平面；第一人稱的立體房屋由 app.js 另外畫在上層）
     if (vector && v.s >= 0.9) {
-      const ux = -v.sin, uy = -v.cos;                 // 螢幕「上」在世界座標的方向
-      let blds = this.map.buildings.filter(vis);
-      if (k) {
-        // 依螢幕深度排序（遠的先畫）；地圖角度與資料沒變就沿用上次的順序
-        const key = Math.round(Math.atan2(v.sin, v.cos) * 50) + ":" + this.version + ":" + Math.round(v.x0 / 50) + "," + Math.round(v.y0 / 50);
-        if (this._depthKey !== key) {
-          const depth = (o) => { let m = -Infinity; for (const [x, y] of o.pts) m = Math.max(m, v.sin * x + v.cos * y); return m; };
-          this._depthSorted = blds.map((o) => [depth(o), o]).sort((a, b) => a[0] - b[0]).map((e) => e[1]);
-          this._depthKey = key;
-        }
-        blds = this._depthSorted;
-      }
-      for (const bd of blds) {
-        const hM = Math.min(bd.lv || 4, 8) * 3;      // 公尺
-        const lift = hM * k;
-        if (lift > 0.3) {
-          const lx = ux * lift, ly = uy * lift;
-          ctx.fillStyle = "#a89c88";
-          const p = bd.pts;
-          for (let i = 0; i < p.length - 1; i++) {
-            ctx.beginPath();
-            ctx.moveTo(p[i][0], p[i][1]); ctx.lineTo(p[i + 1][0], p[i + 1][1]);
-            ctx.lineTo(p[i + 1][0] + lx, p[i + 1][1] + ly); ctx.lineTo(p[i][0] + lx, p[i][1] + ly);
-            ctx.closePath(); ctx.fill();
-          }
-          ctx.save(); ctx.translate(lx, ly);
-        }
-        ctx.fillStyle = "#cdbfa8"; ctx.strokeStyle = "#a3957f"; ctx.lineWidth = px;
+      ctx.fillStyle = "#cdbfa8"; ctx.strokeStyle = "#a3957f"; ctx.lineWidth = px;
+      for (const bd of this.map.buildings) {
+        if (!vis(bd)) continue;
         path(bd.pts, true); ctx.fill(); ctx.stroke();
-        if (lift > 0.3) ctx.restore();
-      }
-
-      // 騎樓柱子（傾斜時）
-      if (k > 0.03) {
-        const ph = 3.2 * k / 0.44;
-        ctx.strokeStyle = `rgba(120,96,70,${Math.min(0.8, k * 1.8)})`; ctx.lineWidth = 0.7; ctx.lineCap = "butt";
-        for (const a of this.map.arcades) {
-          if (!vis(a)) continue;
-          const L = polyLength(a.pts);
-          ctx.beginPath();
-          for (let t = 0; t < L; t += 5) {
-            const p = pointAlong(a.pts, t);
-            ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + ux * ph, p.y + uy * ph);
-          }
-          ctx.stroke();
-        }
       }
     }
 
