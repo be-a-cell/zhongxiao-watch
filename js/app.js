@@ -112,19 +112,19 @@ function toXYArr(lat, lon) { const p = S.geo.toXY(lat, lon); return [p.x, p.y]; 
 function onChunkLoad() { S._roads = null; }
 
 function snapStart() {
-  // 找最接近目前起點的一條有名字的街道
-  let best = null, bd = Infinity;
+  // 找最接近目前起點、而且在同一個里裡的有名字街道上的一點
+  const vil = villageAt(S.player.x, S.player.y);
+  let q = null, qd = 400;
   for (const r of S.map.roads) {
     if (!r.n || !["tertiary", "residential", "unclassified", "secondary", "living_street"].includes(r.k)) continue;
-    const d = polylineDist(S.player.x, S.player.y, r.pts);
-    if (d < bd) { bd = d; best = r; }
+    if (polylineDist(S.player.x, S.player.y, r.pts) >= qd) continue;
+    const L = polyLength(r.pts);
+    for (let t = 0; t <= L; t += 5) {
+      const p = pointAlong(r.pts, t), d = Math.hypot(p.x - S.player.x, p.y - S.player.y);
+      if (d < qd && (!vil || villageAt(p.x, p.y) === vil)) { qd = d; q = p; }
+    }
   }
-  if (best && bd < 400) {
-    let q = null, qd = Infinity;
-    const L = polyLength(best.pts);
-    for (let t = 0; t <= L; t += 5) { const p = pointAlong(best.pts, t); const d = Math.hypot(p.x - S.player.x, p.y - S.player.y); if (d < qd) { qd = d; q = p; } }
-    S.player.x = S.cam.x = q.x; S.player.y = S.cam.y = q.y;
-  }
+  if (q) { S.player.x = S.cam.x = q.x; S.player.y = S.cam.y = q.y; }
 }
 
 // ---------- 村里、里長、派出所 ----------
