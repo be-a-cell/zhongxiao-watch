@@ -99,7 +99,7 @@ const distM = (a, b) => Math.hypot((a.lat - b.lat) * 110574, (a.lon - b.lon) * 1
 
 // 回傳 { report, merged }
 export async function addReport(r) {
-  const fields = ["cat", "at", "freq", "lat", "lon", "road", "lane", "alley", "no", "sub", "floor", "village", "lamp"];
+  const fields = ["cat", "at", "freq", "lat", "lon", "road", "lane", "alley", "no", "sub", "floor", "village", "lamp", "plate"];
   const clean = Object.fromEntries(fields.map((k) => [k, r[k] ?? ""]));
   if (!API_URL) {
     const list = readLocal();
@@ -114,13 +114,16 @@ export async function addReport(r) {
       if (myEntry(best.id)) throw new Error("這裡你 24 小時內已回報過");
       best.merged = (best.merged || 0) + 1;
       best.lastAt = now;
+      if (clean.plate) best.plates = [{ p: maskPlate(clean.plate), t: clean.at }, ...(best.plates || [])];
       if (new Date(clean.at) > new Date(best.at || 0)) { best.at = clean.at; best.freq = clean.freq; }
       writeLocal(list);
       saveMine(best.id, "merge");
       return { report: best, merged: true };
     }
     const item = { id: "L" + Date.now().toString(36), created: now, lastAt: now, metoo: 0, called: 0, watch: 0, merged: 0,
-      channels: [], resolvedAt: "", method: "", person: "", personRole: "", hasProof: false, ...clean };
+      channels: [], resolvedAt: "", method: "", person: "", personRole: "", hasProof: false, ...clean,
+      plates: clean.plate ? [{ p: maskPlate(clean.plate), t: clean.at }] : [] };
+    delete item.plate;
     list.push(item);
     writeLocal(list);
     saveMine(item.id, "own");
@@ -164,6 +167,28 @@ export async function resolve(id, { method, person = "", personRole = "", photo 
     return item;
   }
   const data = await post({ action: "resolve", id, method, person, personRole, photo, anon: anonId() });
+  return data.report;
+}
+
+// 遮蔽車牌（與 Code.gs 相同）：ABC-1234 → A**-**34
+export function maskPlate(p) {
+  const ch = [...String(p)], idx = ch.map((c, i) => (c === "-" ? -1 : i)).filter((i) => i >= 0);
+  const keep = [idx[0], idx[idx.length - 2], idx[idx.length - 1]];
+  return ch.map((c, i) => (c === "-" || keep.includes(i) ? c : "*")).join("");
+}
+
+// 違停：同一件再記一台車
+export async function addPlate(id, plate, at) {
+  if (!API_URL) {
+    const list = readLocal();
+    const item = list.find((x) => x.id === id);
+    if (!item) throw new Error("找不到這筆回報");
+    item.plates = [{ p: maskPlate(plate), t: at }, ...(item.plates || [])];
+    item.lastAt = new Date().toISOString();
+    writeLocal(list);
+    return item;
+  }
+  const data = await post({ action: "plate", id, plate, at, anon: anonId() });
   return data.report;
 }
 

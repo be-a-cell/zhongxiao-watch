@@ -205,3 +205,9 @@ details.more summary { cursor: pointer; font-weight: 600; color: #475569; }
   background: #1f2937; color: #fff; text-decoration: none; font-size: 14px; }
 #rLamp { width: 100%; text-transform: uppercase; letter-spacing: 1px; }
 label.check { display: flex; align-items: center; gap: 6px; margin: 6px 0; font-size: 14px; }
+ul.plates { list-style: none; margin: 6px 0; padding: 0; max-height: 168px; overflow-y: auto; border-top: 1px solid #e5e0d3; touch-action: pan-y; }
+ul.plates li { display: flex; justify-content: space-between; padding: 5px 2px; border-bottom: 1px solid #efeadf; font-size: 14px; }
+ul.plates li b { font-family: ui-monospace, monospace; letter-spacing: 1px; }
+.plate-add { gap: 6px; flex-wrap: wrap; }
+.plate-add input { flex: 1 1 120px; min-width: 0; }
+#rPlate, #pPlate { text-transform: uppercase; letter-spacing: 1px; }

@@ -1453,6 +1453,11 @@ function openReportForm(draft) {
       <h3>路燈編號（選填）</h3>
       <input id="rLamp" maxlength="20" autocapitalize="characters" placeholder="燈桿上的編號牌" value="${esc(d.lamp || "")}">
     </div>
+    <div id="rPlateBox" class="${d.cat === "parking" ? "" : "hidden"}">
+      <h3>車牌（選填）</h3>
+      <input id="rPlate" maxlength="9" autocapitalize="characters" placeholder="例：ABC-1234" value="${esc(d.plate || "")}">
+      <p class="muted">地圖上只顯示部分號碼，完整車牌只在陳情時提供。</p>
+    </div>
     <h3>位置</h3>
     <div class="row"><button class="seg ${d.picked ? "" : "sel"}" id="rHere">我現在的位置</button><button class="seg ${d.picked ? "sel" : ""}" id="rPick">在地圖上選</button></div>
     <h3>地址（可修改）</h3>
@@ -1492,7 +1497,13 @@ function openReportForm(draft) {
     d.cat = b.dataset.c;
     [...$("rCats").children].forEach((x) => x.classList.toggle("sel", x === b));
     $("rLampBox").classList.toggle("hidden", d.cat !== "light");
+    $("rPlateBox").classList.toggle("hidden", d.cat !== "parking");
     $("rSend").disabled = false;
+  };
+  $("rPlate").oninput = () => {
+    const v = cleanPlateInput($("rPlate").value);
+    if ($("rPlate").value !== v) $("rPlate").value = v;
+    d.plate = v;
   };
   $("rLamp").oninput = () => {
     const v = $("rLamp").value.toUpperCase().replace(/[^A-Z0-9-]/g, "");
@@ -1531,7 +1542,8 @@ function openReportForm(draft) {
     const ll = S.geo.toLatLon(d.x, d.y);
     const body = { cat: d.cat, at: at.toISOString(), freq: d.freq, lat: +ll.lat.toFixed(6), lon: +ll.lon.toFixed(6),
       road: a.road, lane: a.lane, alley: a.alley, no: a.no, sub: a.sub, floor: a.floor, village: villageAt(d.x, d.y),
-      lamp: d.cat === "light" ? d.lamp || "" : "" };
+      lamp: d.cat === "light" ? d.lamp || "" : "", plate: d.cat === "parking" ? d.plate || "" : "" };
+    if (body.plate && !PLATE_RE.test(body.plate)) { $("rErr").textContent = "車牌格式不正確（例：ABC-1234）"; return; }
     // 先關面板、先在地圖上放一個點，後台回覆後再換成正式資料
     const tmpId = "tmp" + Date.now();
     const now = new Date().toISOString();
@@ -1568,6 +1580,24 @@ function ago(iso) {
 function telRow(label, tel) {
   if (!tel) return "";
   return `<a class="tel" href="tel:${esc(tel)}">${esc(label)}<b>${formatTel(tel)}</b></a>`;
+}
+
+// 車牌：輸入時只留英數與 -；格式同 Code.gs
+const PLATE_RE = /^(?=.*\d)[A-Z0-9]{2,4}-?[A-Z0-9]{2,4}$/;
+const cleanPlateInput = (s) => String(s).toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 9);
+
+// 違停：同一地點的車牌紀錄（遮蔽後），可往下捲；可以再記一台
+function platesHtml(r) {
+  if (r.cat !== "parking") return "";
+  const list = r.plates || [];
+  const rows = list.map((x) => `<li><span>${esc(fmtTime(x.t))}</span><b>${esc(x.p)}</b></li>`).join("");
+  const add = !r.pending && !String(r.id).startsWith("tmp")
+    ? `<div class="row plate-add"><input id="pPlate" maxlength="9" autocapitalize="characters" placeholder="車牌 ABC-1234">
+       <input type="datetime-local" id="pAt" value="${esc(localInput(new Date()))}" max="${esc(localInput(new Date()))}">
+       <button class="btn alt" id="pAdd">記一台</button></div>` : "";
+  return `<div class="box"><b>車牌紀錄${list.length ? `（${list.length}）` : ""}</b>
+    ${list.length ? `<ul class="plates">${rows}</ul>` : `<p class="muted">還沒有車牌紀錄</p>`}
+    ${add}<p class="muted">只顯示部分號碼，完整車牌只在陳情時提供。</p></div>`;
 }
 
 // 這一類可以怎麼通報：電話、線上
@@ -1729,6 +1759,7 @@ function openDetail(r) {
     ${r.lamp ? `<p>路燈編號 <b>${esc(r.lamp)}</b></p>` : ""}
     <p class="muted">${[esc(v), r.at ? "最近發生 " + fmtTime(r.at) : "", freq, people(r) + " 人次", ago(r.lastAt || r.created) + "回報"].filter(Boolean).join("・")}</p>
     <div class="stats" id="dVotes">${vbtn("metoo", "我也遇到", +r.metoo || 0)}${vbtn("watch", "我已關注", +r.watch || 0)}${vbtn("called", "我已通報", +r.called || 0)}${resolveBtn}</div>
+    ${platesHtml(r)}
     ${+r.called > 0 ? `<div class="box" id="dCalls"><b>通報紀錄</b>・${esc(channelText(r))}</div>` : ""}
     ${resolveText(r)}
     <h3>處理方式</h3>
@@ -1779,6 +1810,21 @@ function openDetail(r) {
     catch { prompt("複製以下內容", text); }
   };
   $("dWhisper").onclick = () => openWhisper(r);
+  if ($("pAdd")) {
+    $("pPlate").oninput = () => { const v = cleanPlateInput($("pPlate").value); if ($("pPlate").value !== v) $("pPlate").value = v; };
+    $("pAdd").onclick = async () => {
+      const plate = $("pPlate").value, at = new Date($("pAt").value);
+      if (!PLATE_RE.test(plate)) return toast("車牌格式不正確（例：ABC-1234）");
+      if (isNaN(at) || at.getTime() > Date.now() + 5 * 60000) return toast("請選擇時間");
+      $("pAdd").disabled = true; $("pAdd").textContent = "送出中…";
+      try {
+        const upd = await api.addPlate(r.id, plate, at.toISOString());
+        if (upd) Object.assign(r, upsertReport(upd));
+        toast(`已記錄車牌 ${api.maskPlate(plate)}`, c.color);
+        openDetail(r);
+      } catch (e) { toast("沒送出：" + e.message); $("pAdd").disabled = false; $("pAdd").textContent = "記一台"; }
+    };
+  }
   if ($("dEvFile")) {
     $("dEvAdd").onclick = () => $("dEvFile").click();
     $("dEvFile").onchange = () => { const f = $("dEvFile").files[0]; if (f) uploadEvidence(r, f); };
