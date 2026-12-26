@@ -935,6 +935,7 @@ function draw3D(t) {
     let pts = bd.pts;
     if (pts.length > 2 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]) pts = pts.slice(0, -1);
     if (pts.length < 3) continue;
+    if (pointInPoly(S.player.x, S.player.y, pts)) continue;   // 角色所在的那棟（騎樓下、GPS 誤差）不畫
     const g = pts.map(([x, y]) => S.r.toScreenV(V, x, y));
     let mx = 0, my = 0;
     for (const q of g) { mx += q.x; my += q.y; }
