@@ -78,10 +78,12 @@ export function myEntry(id) {
   return m && Date.now() - new Date(m.time).getTime() < CANCEL_MS ? m : null;
 }
 
-async function post(body) {
+async function post(body, retry = 1) {
   // text/plain 避免 CORS 預檢，Apps Script 可直接讀 e.postData.contents
   const res = await fetch(API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(body) });
   const data = await res.json();
+  // 很多人同時送出、後台排隊太久：等一下自動再送一次
+  if (!data.ok && data.busy && retry > 0) { await new Promise((r) => setTimeout(r, 1500 + Math.random() * 1500)); return post(body, retry - 1); }
   if (!data.ok) throw new Error(data.error || "送出失敗");
   return data;
 }
