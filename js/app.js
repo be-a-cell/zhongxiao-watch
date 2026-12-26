@@ -1,5 +1,5 @@
 import { APP_TITLE, CATEGORIES, FREQ_OPTIONS, ROLES, LOCAL_CONTACTS, NEAR_ALERT_M, ARCADE_ENTER_M, CALL_CHANNELS, RESOLVE_METHODS, PERSON_ROLES, CANCEL_HOURS,
-  HOME_VILLAGE, GOOGLE_CLIENT_ID, BODY_COLORS, SPONSOR_URL, EVIDENCE_GUIDE, EVIDENCE_MB } from "./config.js";
+  HOME_VILLAGE, GOOGLE_CLIENT_ID, BODY_COLORS, SPONSOR_URL, EVIDENCE_GUIDE, EVIDENCE_MB, CONTACT_EMAIL } from "./config.js";
 import { MapRenderer, POI_STYLE, poiShown, drawPoiIcon, VEC_SCALE } from "./render.js";
 import { makeGeo, nearestArcade, polylineDist, pointInPoly, bbox, pointAlong, polyLength } from "./geo.js";
 import { drawSlime, drawBubble, roleIcon } from "./characters.js";
@@ -1605,6 +1605,20 @@ function evidenceHtml(c, r) {
   return `<h3>證據${n ? `（${n}）` : ""}</h3>${guide}${shown}${priv}${up}`;
 }
 
+// 索取陳情資料：只提供給里長或查核單位，來信索取
+function petitionHtml(r) {
+  if (!CONTACT_EMAIL || String(r.id).startsWith("tmp")) return "";
+  const c = CAT[r.cat];
+  const subject = `索取陳情資料 ${r.id}`;
+  const body = `回報編號：${r.id}\n類別：${c.name}\n地點：${placeText(r.x, r.y, r)}\n\n` +
+    `單位：\n職稱：\n姓名：\n聯絡電話：\n用途（陳情、查核）：\n`;
+  const href = `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  return `<details class="more"><summary>索取陳情資料</summary>
+    <p>完整紀錄（時間、頻率、人次、通報紀錄）與證據原檔，只提供給里長或查核單位（衛生局、環保局、警察局等）。請來信註明單位、職稱與聯絡電話。</p>
+    <a class="tel" href="${esc(href)}">寄信索取<b>${esc(CONTACT_EMAIL)}</b></a>
+    <p class="muted">回報編號 ${esc(r.id)}</p></details>`;
+}
+
 const readDataUrl = (f) => new Promise((ok, bad) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = () => bad(new Error("讀取檔案失敗")); fr.readAsDataURL(f); });
 
 async function uploadEvidence(r, f) {
@@ -1728,6 +1742,7 @@ function openDetail(r) {
       <button class="btn alt" id="dGo">在地圖上帶我去</button>
       <button class="btn alt" id="dWhisper">悄悄話</button>
     </div>
+    ${petitionHtml(r)}
     ${mine ? `<button class="btn wide danger" id="dCancel">${mine.kind === "own" ? "取消我的回報" : "撤回我的回報"}</button>
       <p class="muted">回報後 ${CANCEL_HOURS} 小時內可以取消</p>` : ""}
     <p class="muted" style="margin-top:8px">附近 50 公尺內 30 天有 ${nearbySame(r).length} 件同類回報</p>`);
