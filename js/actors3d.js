@@ -31,8 +31,9 @@ function poly(ctx, scr, qs) {
 }
 
 // 畫一個角色；回傳頭頂的螢幕位置（放名字、對話框、點擊判定用）
-export function drawActor3D(ctx, { q, dir, p3, scr, head, body, t = 0, moving = false, size = 1, gift = false }) {
-  const hopRate = 3.5, hopH = 5 * size;
+export function drawActor3D(ctx, { q, dir, p3, scr, head, body, t = 0, moving = false, running = false, size = 1, gift = false }) {
+  const run = running && moving;
+  const hopRate = run ? 6.5 : 3.5, hopH = (run ? 3.5 : 5) * size;
   let h = 0, sq;
   if (moving) { const ph = (t * hopRate) % 1; h = Math.sin(ph * Math.PI) * hopH; sq = Math.cos(ph * Math.PI * 2) * 0.15; }
   else sq = Math.sin(t * Math.PI * 2) * 0.045;
@@ -48,6 +49,17 @@ export function drawActor3D(ctx, { q, dir, p3, scr, head, body, t = 0, moving = 
     i ? ctx.lineTo(s[0], s[1]) : ctx.moveTo(s[0], s[1]);
   }
   ctx.fill();
+  if (run) {   // 跑步揚起的灰塵：在腳後方的地上，越遠越淡越大
+    for (let i = 0; i < 4; i++) {
+      const ph = (t * 4 + i / 4) % 1, side = (i % 2 ? 1 : -1) * 4 * size;
+      const back = (7 + ph * 16) * size, rise = ph * 6 * size;
+      const gx = q.x - dir.x * back + r.x * side, gy = q.y - dir.y * back + r.y * side;
+      const c = scr(p3(gx, gy, rise)), e = scr(p3(gx + r.x * (2 + ph * 4) * size, gy + r.y * (2 + ph * 4) * size, rise));
+      const rad = Math.max(1, Math.hypot(e[0] - c[0], e[1] - c[1]));
+      ctx.fillStyle = `rgba(160,150,135,${0.5 * (1 - ph)})`;
+      ctx.beginPath(); ctx.arc(c[0], c[1], rad, 0, Math.PI * 2); ctx.fill();
+    }
+  }
   const bh = bw * (1 - sq), bhw = (bw / 2) * (1 + sq), hh = hw * (1 - sq), hhw = (hw / 2) * (1 + sq);
   const parts = [
     { c: rgb(body), box: boxFaces(p3, q.x, q.y, f, r, bhw, h, h + bh) },

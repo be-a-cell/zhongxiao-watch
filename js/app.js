@@ -1095,7 +1095,7 @@ function draw3D(t) {
     ctx.globalAlpha = 0.25 + 0.75 * o.fog;
     if (o.actor) {
       const a = o.actor;
-      const top = drawActor3D(ctx, { q: o.q, dir: o.dir, p3, scr, head: a.head, body: a.body, t: a.t, moving: a.moving,
+      const top = drawActor3D(ctx, { q: o.q, dir: o.dir, p3, scr, head: a.head, body: a.body, t: a.t, moving: a.moving, running: a.running,
         size: a.me ? 1.4 : 1.15, gift: Boolean(a.gift && !a.found) });
       tops.push({ a, top });
       if (!a.me) S.tapNpc3d.push({ x: top.x, y: top.y + 10, n: a });
@@ -1829,19 +1829,28 @@ function evidenceHtml(c, r) {
   return `<h3>證據${n ? `（${n}）` : ""}</h3>${guide}${shown}${priv}${up}`;
 }
 
-// 索取陳情資料：只提供給里長或查核單位，在遊戲裡填申請（寫進試算表，不寄信）
-const PETITION_ROLES = ["里長", "里幹事", "衛生局", "環保局", "警察局", "其他機關"];
+// 陳情資料：要先讓機關知道（陳情或報案拿到案件編號），我們才主動打電話給受理機關提供資料（寫進試算表，不寄信）
+const PETITION_ROLES = ["回報的居民", "里長", "里幹事", "機關承辦人"];
 function petitionHtml(r) {
   if (String(r.id).startsWith("tmp")) return "";
-  return `<details class="more"><summary>索取陳情資料</summary>
-    <p>完整紀錄（時間、頻率、人次、通報紀錄）與證據原檔，只提供給里長或查核單位（衛生局、環保局、警察局等）。確認身分後會用電話聯絡。</p>
+  return `<details class="more"><summary>提供陳情資料給機關</summary>
+    <p>完整紀錄（時間、頻率、人次、通報紀錄）與證據原檔，<b>只提供給受理這件事的機關</b>。要先讓機關知道，我們才會主動聯絡機關。</p>
+    <ol class="steps">
+      <li>先向機關陳情、檢舉或報案：打 1999、寫市長信箱、到派出所，或請里長向機關反映。</li>
+      <li>留下書面證明：派出所報案拿「受(處)理案件證明單」（以前叫三聯單）；1999、市長信箱記下回覆的案件編號；里長或機關發文記下公文文號。</li>
+      <li>在下面填受理機關和案件編號，可附證明照片。</li>
+      <li>我們打電話給受理機關確認有這件案子，確認後直接在電話裡提供給承辦人。</li>
+    </ol>
+    <p class="muted">沒有案件編號，或是機關以外（媒體、律師、公司、個人）的申請，一律不提供。</p>
     <div class="petition">
       <select id="ptRole">${PETITION_ROLES.map((x) => `<option>${x}</option>`).join("")}</select>
-      <input id="ptOrg" maxlength="30" placeholder="單位（例：汐止區忠孝里辦公處）">
-      <input id="ptTitle" maxlength="20" placeholder="職稱">
-      <input id="ptName" maxlength="20" placeholder="姓名">
-      <input id="ptTel" maxlength="20" inputmode="tel" placeholder="聯絡電話（建議機關電話）">
-      <input id="ptUse" maxlength="100" placeholder="用途（例：陳情、稽查）">
+      <input id="ptOrg" maxlength="30" placeholder="受理機關（例：汐止分局社后派出所、新北市環保局）">
+      <input id="ptCase" maxlength="40" placeholder="案件編號、證明單編號或公文文號">
+      <input id="ptName" maxlength="20" placeholder="你的姓名">
+      <input id="ptTel" maxlength="20" inputmode="tel" placeholder="聯絡電話">
+      <input id="ptUse" maxlength="100" placeholder="想陳情、檢舉或澄清什麼">
+      <label class="btn alt file">附證明照片（選填）<input type="file" id="ptFile" accept="image/*"></label>
+      <img id="ptPrev" class="hidden" alt="">
       <button class="btn alt wide" id="ptSend">送出申請</button>
     </div>
     <p class="muted">回報編號 ${esc(r.id)}</p></details>`;
@@ -2026,15 +2035,22 @@ function openDetail(r) {
       } catch (e) { toast("沒送出：" + e.message); $("pAdd").disabled = false; $("pAdd").textContent = "記一台"; }
     };
   }
+  let ptPhoto = "";
+  if ($("ptFile")) $("ptFile").onchange = async () => {
+    const f = $("ptFile").files[0]; if (!f) return;
+    try { ptPhoto = await shrinkPhoto(f); $("ptPrev").src = ptPhoto; $("ptPrev").classList.remove("hidden"); }
+    catch { toast("照片讀取失敗"); }
+  };
   if ($("ptSend")) $("ptSend").onclick = async () => {
     const v = (k) => $(k).value.trim();
-    const info = { role: v("ptRole"), org: v("ptOrg"), title: v("ptTitle"), name: v("ptName"), tel: v("ptTel"), use: v("ptUse") };
-    if (!info.org || !info.name) return toast("請填單位與姓名");
+    const info = { role: v("ptRole"), org: v("ptOrg"), caseNo: v("ptCase"), name: v("ptName"), tel: v("ptTel"), use: v("ptUse"), photo: ptPhoto };
+    if (!info.org || !info.name) return toast("請填受理機關與姓名");
+    if (info.caseNo.length < 4) return toast("請先向機關陳情或報案，再填案件編號");
     if (!/^[0-9()#+\- ]{6,20}$/.test(info.tel)) return toast("請填聯絡電話");
     $("ptSend").disabled = true; $("ptSend").textContent = "送出中…";
     try {
       await api.requestPetition(r.id, info);
-      toast("已送出申請，確認身分後會電話聯絡", c.color);
+      toast("已送出。我們確認機關有這件案子後，會打電話提供給機關", c.color);
       $("ptSend").textContent = "已送出";
     } catch (e) { toast("沒送出：" + e.message); $("ptSend").disabled = false; $("ptSend").textContent = "送出申請"; }
   };
