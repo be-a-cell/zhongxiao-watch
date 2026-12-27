@@ -1,5 +1,5 @@
 import { APP_TITLE, CATEGORIES, FREQ_OPTIONS, ROLES, LOCAL_CONTACTS, NEAR_ALERT_M, ARCADE_ENTER_M, CALL_CHANNELS, RESOLVE_METHODS, RESOLVE_N, PERSON_ROLES, CANCEL_HOURS,
-  HOME_VILLAGE, GOOGLE_CLIENT_ID, BODY_COLORS, SPONSOR_URL, EVIDENCE_GUIDE, EVIDENCE_MB } from "./config.js";
+  HOME_VILLAGE, GOOGLE_CLIENT_ID, TICKER_NEWS, BODY_COLORS, SPONSOR_URL, EVIDENCE_GUIDE, EVIDENCE_MB } from "./config.js";
 import { MapRenderer, POI_STYLE, poiShown, drawPoiIcon, VEC_SCALE } from "./render.js";
 import { makeGeo, nearestArcade, polylineDist, pointInPoly, bbox, pointAlong, polyLength } from "./geo.js";
 import { drawSlime, drawBubble, roleIcon } from "./characters.js";
@@ -101,6 +101,7 @@ async function init() {
   buildLegend();
   bindInput();
   bindLegend();
+  startTicker();
   spawnNpcs();
   updateVillage(true);
   updateWho();
@@ -2220,6 +2221,55 @@ function celebrate(done, n) {
   setTimeout(() => el.remove(), 1600);
 }
 
+// ---------- 跑馬燈：最新消息在前，接著輪播各類問題怎麼處理 ----------
+export function tickerItems() {
+  const news = TICKER_NEWS.filter((n) => n && n.text).map((n) => ({ text: "📢 " + n.text, url: n.url || "" }));
+  const tips = CATEGORIES.filter((c) => c.id !== "other").map((c) => ({ text: `發現${c.name}怎麼辦？${c.tips}`, cat: c.id }));
+  return [...news, ...tips];
+}
+function startTicker() {
+  const box = $("ticker"), el = $("tickerText");
+  if (!box || !el) return;
+  const items = tickerItems();
+  if (!items.length) { box.classList.add("hidden"); return; }
+  let i = 0;
+  const show = () => {
+    const it = items[i % items.length];
+    S.tickerItem = it;
+    el.textContent = it.text;
+    el.style.animation = "none";
+    void el.offsetWidth;   // 重新開始動畫
+    const dist = box.clientWidth + el.scrollWidth;
+    el.style.setProperty("--from", box.clientWidth + "px");
+    el.style.setProperty("--to", -el.scrollWidth + "px");
+    el.style.animation = `tick ${Math.max(6, dist / 55)}s linear 1`;
+    i++;
+  };
+  el.onanimationend = show;
+  box.onclick = () => {
+    const it = S.tickerItem; if (!it) return;
+    if (it.url) window.open(it.url, "_blank", "noopener");
+    else if (it.cat) openGuide(CAT[it.cat]);
+  };
+  show();
+}
+// 某一類問題的處理方式（從跑馬燈點進來，聯絡人依你現在的位置）
+function openGuide(c) {
+  const here = { x: S.player.x, y: S.player.y };
+  openSheet(`
+    <h2><span class="dot" style="background:${c.color}"></span>發現${esc(c.name)}怎麼辦？</h2>
+    ${defineHtml(c, true)}
+    <h3>處理步驟</h3>${stepsHtml(c)}
+    <h3>聯絡方式（依你現在的位置）</h3>${contactRows(c, here)}
+    ${smokerHtml(c)}
+    <button class="btn wide" id="gReport">在這裡回報${esc(c.name)}</button>`);
+  $("gReport").onclick = () => {
+    const g = guessAddress(S.player.x, S.player.y);
+    openReportForm({ cat: c.id, at: localInput(new Date()), freq: "once", x: S.player.x, y: S.player.y, picked: false,
+      addr: { road: g.road, lane: g.lane, alley: g.alley, no: "", sub: "", floor: "" } });
+  };
+}
+
 // ---------- 悄悄話（只有管理者看得到）----------
 function openWhisper(about = null) {
   const sent = api.myWhispers().slice().reverse();
@@ -2295,5 +2345,5 @@ async function devHooks() {
 window.__cw = S; // 方便除錯 / 測試
 window.__cwt = { unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
   visibleReports, villageAt, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
-  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
+  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
 init();

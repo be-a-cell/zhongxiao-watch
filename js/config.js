@@ -190,6 +190,10 @@ export const CATEGORIES = [
   },
 ];
 
+// 跑馬燈（上方選單下面）：最新消息、社區活動寫在這裡，會排在最前面輪播。
+// text 是內容；有 url 點了會開網頁。例：{ text: "1/18（六）忠孝里淨街活動，早上 9 點里辦公處集合", url: "" }
+export const TICKER_NEWS = [];
+
 // 頻率：搭配確切的發生時間
 export const FREQ_OPTIONS = [
   { id: "once", name: "只有這次" },
