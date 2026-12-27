@@ -1,4 +1,4 @@
-import { APP_TITLE, CATEGORIES, FREQ_OPTIONS, ROLES, LOCAL_CONTACTS, NEAR_ALERT_M, ARCADE_ENTER_M, CALL_CHANNELS, RESOLVE_METHODS, PERSON_ROLES, CANCEL_HOURS,
+import { APP_TITLE, CATEGORIES, FREQ_OPTIONS, ROLES, LOCAL_CONTACTS, NEAR_ALERT_M, ARCADE_ENTER_M, CALL_CHANNELS, RESOLVE_METHODS, RESOLVE_N, PERSON_ROLES, CANCEL_HOURS,
   HOME_VILLAGE, GOOGLE_CLIENT_ID, BODY_COLORS, SPONSOR_URL, EVIDENCE_GUIDE, EVIDENCE_MB } from "./config.js";
 import { MapRenderer, POI_STYLE, poiShown, drawPoiIcon, VEC_SCALE } from "./render.js";
 import { makeGeo, nearestArcade, polylineDist, pointInPoly, bbox, pointAlong, polyLength } from "./geo.js";
@@ -427,7 +427,7 @@ function bindInput() {
   cv.addEventListener("pointerdown", (e) => {
     try { cv.setPointerCapture(e.pointerId); } catch { /* 合成事件或已放開 */ }
     ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY });
-    moved = false;
+    moved = false; S.camAnim = null;
     if (ptrs.size === 2) {
       const [a, b] = [...ptrs.values()];
       const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
@@ -463,7 +463,7 @@ function bindInput() {
   };
   cv.addEventListener("pointerup", up);
   cv.addEventListener("pointercancel", (e) => { ptrs.delete(e.pointerId); pinch0 = null; });
-  cv.addEventListener("wheel", (e) => { e.preventDefault(); setScale(S.cam.scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15)); }, { passive: false });
+  cv.addEventListener("wheel", (e) => { e.preventDefault(); S.camAnim = null; setScale(S.cam.scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15)); }, { passive: false });
 
   // 搖桿
   const joy = $("joystick"), stick = $("stick");
@@ -502,6 +502,21 @@ function bindInput() {
 
 function setScale(s) { S.cam.scale = Math.max(0.03, Math.min(10, s)); }
 
+// 平順地移動、縮放到某處（點數字圈時用），讓人看得出是從哪裡放大的
+export const ZOOM_MS = 650;
+function zoomTo(x, y, scale, ms = ZOOM_MS) {
+  S.camAnim = { x0: S.cam.x, y0: S.cam.y, s0: S.cam.scale, x1: x, y1: y, s1: Math.max(0.03, Math.min(10, scale)), t0: performance.now(), ms };
+}
+function stepCamAnim(now) {
+  const a = S.camAnim; if (!a) return;
+  const u = Math.min(1, (now - a.t0) / a.ms), e = u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+  // 縮放用對數內插；位置跟著螢幕比例走，放大點會一直留在畫面上
+  const s = a.s0 * Math.pow(a.s1 / a.s0, e);
+  const f = a.s1 === a.s0 ? e : (1 / a.s0 - 1 / s) / (1 / a.s0 - 1 / a.s1);
+  S.cam.scale = s; S.cam.x = a.x0 + (a.x1 - a.x0) * f; S.cam.y = a.y0 + (a.y1 - a.y0) * f;
+  if (u >= 1) S.camAnim = null;
+}
+
 function onTap(sx, sy) {
   const w = screenToWorld(sx, sy);
   if (S.picking) {
@@ -523,15 +538,16 @@ function onTap(sx, sy) {
     const g = clusters(V).find((q) => Math.hypot(q.x - p.x, q.y - p.y) < 20);
     if (g) {
       if (g.n === 1) return openDetail(g.list[0]);
-      S.follow = false; S.cam.x = g.wx; S.cam.y = g.wy; setScale(Math.min(S.cam.scale * 3, 2.4));
+      S.follow = false;
+      zoomTo(g.wx, g.wy, Math.max(CLUSTER_SCALE * 1.15, Math.min(S.cam.scale * 3, 2.4)));
       return;
     }
   }
-  let hit = null, hd = 22, bubble = false;
+  let hit = null, hd = Infinity, bubble = false;
   for (const r of S.cam.scale < CLUSTER_SCALE ? [] : visibleReports()) {
     const s = S.r.toScreenV(V, r.x, r.y);
     const d = Math.hypot(s.x - p.x, s.y - p.y);
-    if (d < hd) { hd = d; hit = r; bubble = false; }
+    if (d < Math.max(16, dotRadius(r) + 6) && d < hd) { hd = d; hit = r; bubble = false; }
     if (+r.called > 0) {
       const b = bubblePos(r, s);
       const db = Math.hypot(b.x - p.x, b.y - p.y);
@@ -669,6 +685,7 @@ let last = performance.now();
 function loop(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
+  stepCamAnim(now);
   update(dt, now);
   render(now);
   requestAnimationFrame(loop);
@@ -756,7 +773,28 @@ function update(dt, now) {
 }
 
 const bubblePos = (r, s) => { const rad = dotRadius(r); return { x: s.x + rad + 5, y: s.y - rad - 6 }; };
-const dotRadius = (r) => 6 + Math.min(people(r) - 1, 6) * 1.3;
+// 圓點大小：關注 + 我也遇到 + 我有通報 + 整併的人次；最大不蓋到旁邊的點（每幀算一次）
+export const DOT_MIN = 6, DOT_MAX = 18;
+export const dotWant = (r) => Math.min(DOT_MAX, DOT_MIN + Math.sqrt((+r.metoo || 0) + (+r.watch || 0) + (+r.called || 0) + (+r.merged || 0)) * 2.4);
+const dotRadius = (r) => S.dotR?.get(r.id) ?? dotWant(r);
+function sizeDots(list, V) {
+  const m = new Map(), pts = [], cell = DOT_MAX * 2, grid = new Map();
+  for (const r of list) {
+    const q = S.r.toScreenV(V, r.x, r.y);
+    if (q.x < -40 || q.y < -40 || q.x > S.r.w + 40 || q.y > S.r.h + 40) continue;
+    const p = { r, x: q.x, y: q.y, gx: Math.floor(q.x / cell), gy: Math.floor(q.y / cell) };
+    pts.push(p);
+    const k = p.gx + "," + p.gy;
+    (grid.get(k) || grid.set(k, []).get(k)).push(p);
+  }
+  for (const p of pts) {
+    let near = Infinity;
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++)
+      for (const o of grid.get(p.gx + dx + "," + (p.gy + dy)) || []) if (o !== p) near = Math.min(near, Math.hypot(o.x - p.x, o.y - p.y));
+    m.set(p.r.id, Math.max(Math.min(DOT_MIN, near / 2), Math.min(dotWant(p.r), near / 2)));
+  }
+  S.dotR = m;
+}
 
 // 警報：警車燈
 function drawSiren(ctx, x, y, t) {
@@ -840,7 +878,8 @@ function render(now) {
       }
     }
   }
-  // 回報圓點：已改善 = 淡灰；改善後又有人回報 = 警車燈；有人通報 = 右上角氣泡
+  // 回報圓點：已改善 = 灰色半透明；改善後又有人回報 = 警車燈；有人通報 = 右上角氣泡
+  if (S.cam.scale >= CLUSTER_SCALE) sizeDots(visibleReports(), V);
   for (const r of S.cam.scale < CLUSTER_SCALE ? [] : visibleReports()) {
     const c = CAT[r.cat]; if (!c) continue;
     const s = sc(r.x, r.y);
@@ -850,11 +889,13 @@ function render(now) {
     if (isAlarm(r)) {
       drawSiren(ctx, s.x, s.y, t);
     } else if (isResolved(r)) {
-      ctx.globalAlpha = 0.85;
-      ctx.fillStyle = "#cbd5e1"; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2.5;
+      ctx.fillStyle = "rgba(148,163,184,0.3)"; ctx.strokeStyle = "rgba(148,163,184,0.55)"; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.arc(s.x, s.y, rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = "#64748b"; ctx.font = "bold 10px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillText("✓", s.x, s.y + 0.5);
+      if (S.cam.scale >= 0.7) {
+        ctx.font = `10px "Cubic11", sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "top";
+        ctx.lineWidth = 3; ctx.strokeStyle = "rgba(255,255,255,0.8)"; ctx.strokeText("已改善", s.x, s.y + rad + 2);
+        ctx.fillStyle = "rgba(71,85,105,0.75)"; ctx.fillText("已改善", s.x, s.y + rad + 2);
+      }
     } else {
       if (Date.now() - lastOf(r) < 86400000) {
         const ph = (t % 1.6) / 1.6;
@@ -867,6 +908,10 @@ function render(now) {
       else if (isFaint(r)) ctx.globalAlpha = 0.55;
       ctx.fillStyle = c.color; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2.5;
       ctx.beginPath(); ctx.arc(s.x, s.y, rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      if (+r.resolvedN > 0) {   // 已改善的人數：綠色進度環
+        ctx.globalAlpha = 1; ctx.strokeStyle = "#16a34a"; ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.arc(s.x, s.y, rad + 2.5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, r.resolvedN / RESOLVE_N)); ctx.stroke();
+      }
     }
     if (+r.called > 0 && !isResolved(r)) {
       const b = bubblePos(r, s);
@@ -1088,7 +1133,7 @@ function draw3D(t) {
     ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
     const rad = Math.max(5, Math.min(11, 9 * P / (P - p3(q.x, q.y, 0)[2]) * 0.8));
     ctx.fillStyle = al ? (Math.floor(t * 4) % 2 ? "#dc2626" : "#2563eb") : res ? "#cbd5e1" : cc.color;
-    ctx.globalAlpha = isFaint(r) && !res ? (isStale(r) ? 0.4 : 0.6) : 1;
+    ctx.globalAlpha = res ? 0.4 : isFaint(r) ? (isStale(r) ? 0.4 : 0.6) : 1;
     ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(b[0], b[1], rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     ctx.globalAlpha = 1;
@@ -1484,7 +1529,7 @@ function openHelp() {
     <p>・開 <b>GPS</b>，角色會跟著你在汐止走；沒開就用左下搖桿或點地圖移動。兩指可縮放，縮小可看全區。</p>
     <p>・平常是俯視地圖，藍色虛線是你所在的里，淡紫框是學校。右上角切換：俯視、俯視跟著手機方向、第一人稱（房屋立體）。</p>
     <p>・看到問題按「＋ 回報」；沒問題可按「這裡平安」。同類別 5 公尺內會合併成同一件。</p>
-    <p>・點圓點：按「我也遇到」或「我已關注」，打過電話按「我已通報」，處理好了按「已改善」。</p>
+    <p>・點圓點：按「我也遇到」或「我已關注」，打過電話按「我已通報」，處理好了按「已改善」，${RESOLVE_N} 個人按了就算解決，圓點會變灰。人數越多圓點越大。</p>
     <p>・自己的回報 ${CANCEL_HOURS} 小時內可以取消。</p>
     <p>・每個角色有自己的每日任務與等級稱號，完成任務累積經驗升級；換角色經驗不變，稱號跟著換。</p>
     <p>・頭上有星星的居民會送你經驗或小東西（大白菜、戰鬥陀螺…），走近就收到，每天最多 5 份；收到的東西在「任務」的背包。</p>
@@ -1578,6 +1623,7 @@ function openReportForm(draft) {
       <h3>路燈編號（選填）</h3>
       <input id="rLamp" maxlength="20" autocapitalize="characters" placeholder="燈桿上的編號牌" value="${esc(d.lamp || "")}">
     </div>
+    <div id="rNoiseBox" class="${d.cat === "noise" ? "" : "hidden"}">${defineHtml(CATEGORIES.find((c) => c.id === "noise"), true)}</div>
     <div id="rPlateBox" class="${d.cat === "parking" ? "" : "hidden"}">
       <h3>車牌（選填）</h3>
       <input id="rPlate" maxlength="9" autocapitalize="characters" placeholder="例：ABC-1234" value="${esc(d.plate || "")}">
@@ -1623,6 +1669,7 @@ function openReportForm(draft) {
     [...$("rCats").children].forEach((x) => x.classList.toggle("sel", x === b));
     $("rLampBox").classList.toggle("hidden", d.cat !== "light");
     $("rPlateBox").classList.toggle("hidden", d.cat !== "parking");
+    $("rNoiseBox").classList.toggle("hidden", d.cat !== "noise");
     $("rSend").disabled = false;
   };
   $("rPlate").oninput = () => {
@@ -1729,6 +1776,13 @@ function platesHtml(r) {
 function waysText(c) {
   const tel = c.actions.some((a) => a.tel || a.local), web = c.actions.some((a) => a.url);
   return tel && web ? "可打電話，也可線上陳情" : web ? "可線上陳情" : "只能打電話通報";
+}
+
+// 回報前先看：例如什麼算噪音
+function defineHtml(c, open) {
+  if (!c || !c.define) return "";
+  return `<details class="more define" ${open ? "open" : ""}><summary>什麼算${esc(c.name)}？</summary>
+    <ul class="steps">${c.define.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></details>`;
 }
 
 function smokerHtml(c) {
@@ -1883,7 +1937,7 @@ function openDetail(r) {
   const voted = (k) => api.hasVoted(r.id, k) || pendingVotes.has(r.id + k);
   const vbtn = (k, label, n) => `<button data-v="${k}" class="${voted(k) ? "done" : ""}"><span>${n}</span>${label}</button>`;
   const resolveBtn = isResolved(r) ? `<button data-v="resolved" class="done"><span>✓</span>已改善</button>`
-    : `<button data-v="resolved"><span>${r.resolvedAt ? "!" : "✓"}</span>已改善</button>`;
+    : `<button data-v="resolved"><span>${r.resolvedAt ? "!" : "✓"}</span>已改善${+r.resolvedN ? ` ${+r.resolvedN}/${RESOLVE_N}` : ""}</button>`;
   openSheet(`
     <h2><span class="dot" style="background:${isResolved(r) ? "#cbd5e1" : c.color}"></span>${c.name}${statusTag(r)}</h2>
     <p>${esc(placeText(r.x, r.y, r))}</p>
@@ -1897,6 +1951,7 @@ function openDetail(r) {
     <p class="muted">${waysText(c)}</p>
     ${stepsHtml(c)}
     ${contactRows(c, r)}
+    ${defineHtml(c)}
     ${smokerHtml(c)}
     ${evidenceHtml(c, r)}
     <div class="row" style="margin-top:10px">
@@ -2066,6 +2121,7 @@ function openResolve(r) {
   openSheet(`
     <h2><span class="dot" style="background:${c.color}"></span>標記已改善</h2>
     <p class="muted">${esc(placeText(r.x, r.y, r))}</p>
+    <p class="muted">${RESOLVE_N} 個人標記才算解決，目前 ${+r.resolvedN || 0} 人。</p>
     <h3>改善方式</h3>
     <div class="row" id="vM">${RESOLVE_METHODS.map((m) => `<button class="seg" data-m="${m.id}">${m.name}</button>`).join("")}</div>
     <div id="vPhoto" class="hidden">
@@ -2111,10 +2167,26 @@ function openResolve(r) {
         person: m.person ? $("vName").value.trim() : "", personRole: m.person ? $("vRole").value : "" });
       if (upd) Object.assign(r, upsertReport(upd));
       track("resolve");
-      toast(`已標記改善（+${POINTS.resolve}）`, "#16a34a");
-      openDetail(r);
+      closeSheet();
+      celebrate(isResolved(r), +r.resolvedN || 0);
+      setTimeout(() => { if ($("sheet").classList.contains("hidden")) openDetail(r); }, 1600);
     } catch (err) { $("vErr").textContent = err.message; $("vOk").disabled = false; $("vOk").textContent = "送出"; }
   };
+}
+
+// 標記已改善的慶祝畫面（滿 RESOLVE_N 人 = 解決，更大的慶祝）
+function celebrate(done, n) {
+  const el = document.createElement("div");
+  el.className = "wee" + (done ? " big" : "");
+  const bits = Array.from({ length: done ? 36 : 18 }, (_, i) => {
+    const a = Math.random() * Math.PI * 2, d = 90 + Math.random() * (done ? 160 : 100);
+    const col = ["#f59e0b", "#16a34a", "#2563eb", "#db2777", "#facc15"][i % 5];
+    return `<i style="--dx:${Math.round(Math.cos(a) * d)}px;--dy:${Math.round(Math.sin(a) * d)}px;background:${col};animation-delay:${Math.round(Math.random() * 120)}ms"></i>`;
+  }).join("");
+  el.innerHTML = `<div class="wee-box"><b>Wee～</b><span>${done ? "大家都說改善了，這件解決了！" : `已改善 ${n}/${RESOLVE_N}`}</span><small>+${POINTS.resolve} 經驗</small></div>${bits}`;
+  document.body.appendChild(el);
+  el.onclick = () => el.remove();
+  setTimeout(() => el.remove(), 1600);
 }
 
 // ---------- 悄悄話（只有管理者看得到）----------
@@ -2192,5 +2264,5 @@ async function devHooks() {
 window.__cw = S; // 方便除錯 / 測試
 window.__cwt = { unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
   visibleReports, villageAt, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
-  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet };
+  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
 init();

@@ -1,6 +1,6 @@
 // 資料存取：有 API_URL 就連 Google Apps Script；沒有就存在本機 (localStorage)。
 // 單機模式的規則與後台相同：5 公尺內同類別整併、本人 24 小時內可取消。
-import { API_URL as CONFIG_URL, MERGE_M, CANCEL_HOURS } from "./config.js";
+import { API_URL as CONFIG_URL, MERGE_M, CANCEL_HOURS, RESOLVE_N } from "./config.js";
 
 // 網址加 ?test 時用單機模式（試玩不會寫進試算表）
 const API_URL = new URLSearchParams(location.search).has("test") ? "" : CONFIG_URL;
@@ -115,7 +115,7 @@ export async function addReport(r) {
     if (best) {
       if (myEntry(best.id)) throw new Error("這裡你 24 小時內已回報過");
       best.merged = (best.merged || 0) + 1;
-      best.lastAt = now;
+      best.lastAt = now; best.resolvedN = 0;
       if (clean.plate) best.plates = [{ p: maskPlate(clean.plate), t: clean.at }, ...(best.plates || [])];
       if (new Date(clean.at) > new Date(best.at || 0)) { best.at = clean.at; best.freq = clean.freq; }
       writeLocal(list);
@@ -145,7 +145,7 @@ export async function vote(id, action, channel = "") {
     if (item) {
       if (action !== "called" && myReports().some((m) => m.id === id && m.kind === "own")) throw new Error("不能確認自己的回報");
       item[action] = (item[action] || 0) + 1;
-      if (action === "metoo") item.lastAt = new Date().toISOString();
+      if (action === "metoo") { item.lastAt = new Date().toISOString(); item.resolvedN = 0; }
       if (action === "called") item.channels = [...(item.channels || []), channel];
       writeLocal(list);
     }
@@ -157,14 +157,18 @@ export async function vote(id, action, channel = "") {
   return data.report;
 }
 
-// 已改善：method = photo | doc | talk；photo 為 dataURL（已縮圖）
+// 已改善：method = seen | photo | doc | talk；photo 為 dataURL（已縮圖）
 export async function resolve(id, { method, person = "", personRole = "", photo = "" }) {
   if (!API_URL) {
     const list = readLocal();
     const item = list.find((x) => x.id === id);
     if (!item) throw new Error("找不到這筆回報");
-    const names = { photo: "照片證明", doc: "正式文件", talk: "口頭宣導" };
-    Object.assign(item, { resolvedAt: new Date().toISOString(), method: names[method], person, personRole, hasProof: Boolean(photo) });
+    // 單機模式：同一支手機可重複標記（方便測試）；滿 RESOLVE_N 次才算解決
+    const names = { seen: "現場看到已改善", photo: "照片證明", doc: "正式文件", talk: "口頭宣導" };
+    const n = (+item.resolvedN || 0) + 1;
+    item.resolvedN = n; item.hasProof = item.hasProof || Boolean(photo);
+    if (method !== "seen" || !item.method) Object.assign(item, { method: names[method], person, personRole });   // 保留有負責人或照片的紀錄
+    if (n >= RESOLVE_N) item.resolvedAt = new Date().toISOString();
     writeLocal(list);
     return item;
   }
