@@ -1,7 +1,7 @@
 // 雙色方塊角色（頭 + 身體），走路時像史萊姆一跳一跳。沿用 YourCitizen 的外觀。
 export function drawSlime(ctx, x, y, o) {
-  const { head, body, t = 0, moving = false, facing = "down", size = 1, label = "", alpha = 1 } = o;
-  const hopRate = 3.5, hopH = 5 * size, squashAmt = 0.15;
+  const { head, body, t = 0, moving = false, running = false, facing = "down", size = 1, label = "", alpha = 1 } = o;
+  const hopRate = running && moving ? 6.5 : 3.5, hopH = (running && moving ? 3.5 : 5) * size, squashAmt = 0.15;
   let h = 0, sq;
   if (moving) {
     const ph = (t * hopRate) % 1;
@@ -17,6 +17,16 @@ export function drawSlime(ctx, x, y, o) {
   const ss = 1 - h / (hopH * 3);
   ctx.fillStyle = "rgba(0,0,0,0.22)";
   ctx.beginPath(); ctx.ellipse(x, y, 8 * size * ss, 3 * size * ss, 0, 0, Math.PI * 2); ctx.fill();
+  if (running && moving) {   // 跑步揚起的小灰塵
+    const back = facing === "left" ? 1 : facing === "right" ? -1 : 0;
+    for (let i = 0; i < 3; i++) {
+      const ph = (t * 4 + i / 3) % 1;
+      ctx.fillStyle = `rgba(160,150,135,${0.45 * (1 - ph)})`;
+      ctx.beginPath();
+      ctx.arc(x + back * (6 + ph * 10) * size + (back ? 0 : (i - 1) * 5 * size), y - 1 - ph * 4 * size + (back ? 0 : (facing === "up" ? -ph : ph) * 6 * size), (1.5 + ph * 2.5) * size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
   ctx.translate(x, y - Math.round(h));
   ctx.scale(1 + sq, 1 - sq);
   // 身體

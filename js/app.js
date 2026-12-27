@@ -12,6 +12,8 @@ import { GIFT_COUNT, GIFT_NEAR_M, GIFT_SKINS, GIFT_DAILY, pickGift, receiveGift,
 const $ = (id) => document.getElementById(id);
 const CAT = Object.fromEntries(CATEGORIES.map((c) => [c.id, c]));
 const WALK_SPEED = 5;            // 步行模式 m/s（遊戲用，比真實快）
+export const RUN_SPEED = 16;     // 連點地圖：跑到點的位置
+const DOUBLE_TAP_MS = 380, DOUBLE_TAP_PX = 40;
 const PERSP = 700;
 const ARCADE_DEG = 36, FP_DEG = 58;
 const FP_SCALE = 8;   // 第一人稱的縮放（越大視點越低）
@@ -587,7 +589,14 @@ function onTap(sx, sy) {
     const s = S.r.toScreenV(V, n.x, n.y);
     if (Math.hypot(s.x - p.x, s.y - (p.y + 12)) < 20) return tapNpc(n);
   }
-  if (S.mode === "walk") { S.moveTarget = w; S.follow = true; }
+  if (S.mode === "walk") {
+    // 連點兩下（同一處附近）→ 用跑的；點一下 → 走過去
+    const now = performance.now(), lt = S.lastTap;
+    const run = Boolean(lt && now - lt.t < DOUBLE_TAP_MS && Math.hypot(lt.x - sx, lt.y - sy) < DOUBLE_TAP_PX) || (S.moveTarget?.run && S.player.moving);
+    S.lastTap = { t: now, x: sx, y: sy };
+    S.moveTarget = { x: w.x, y: w.y, run };
+    S.follow = true;
+  }
 }
 
 // ---------- NPC 居民 ----------
@@ -714,11 +723,16 @@ function update(dt, now) {
       const dx = S.moveTarget.x - pl.x, dy = S.moveTarget.y - pl.y, d = Math.hypot(dx, dy);
       if (d < 1) S.moveTarget = null; else { vx = dx / d; vy = dy / d; }
     }
+    pl.running = Boolean(!screen && S.moveTarget?.run);
     if (screen) {
       const c = Math.cos(S.cam.rot), s = Math.sin(S.cam.rot);
       vx = c * sx + s * sy; vy = -s * sx + c * sy;
     }
-    pl.x += vx * WALK_SPEED * dt; pl.y += vy * WALK_SPEED * dt;
+    // 跑的時候不要衝過頭
+    const spd = pl.running ? RUN_SPEED : WALK_SPEED;
+    const left = S.moveTarget && !screen ? Math.hypot(S.moveTarget.x - pl.x, S.moveTarget.y - pl.y) : Infinity;
+    const stepLen = Math.min(spd * dt, left);
+    pl.x += vx * stepLen; pl.y += vy * stepLen;
     const [w, h] = S.map.size;
     pl.x = Math.max(0, Math.min(w, pl.x)); pl.y = Math.max(0, Math.min(h, pl.y));
   }
@@ -862,8 +876,9 @@ function render(now) {
   }
   if (S.moveTarget) {
     const m = sc(S.moveTarget.x, S.moveTarget.y);
-    ctx.strokeStyle = "rgba(43,45,66,0.5)"; ctx.lineWidth = 2;
+    ctx.strokeStyle = S.moveTarget.run ? "rgba(234,88,12,0.75)" : "rgba(43,45,66,0.5)"; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(m.x, m.y, 6 + Math.sin(t * 6) * 2, 0, Math.PI * 2); ctx.stroke();
+    if (S.moveTarget.run) { ctx.beginPath(); ctx.arc(m.x, m.y, 11 + Math.sin(t * 6) * 2, 0, Math.PI * 2); ctx.stroke(); }
   }
 
   // 縮小時：數字圈（顏色 = 最多的類別；有警報 = 紅色）
@@ -944,7 +959,7 @@ function render(now) {
     }
     if (!in3d) {   // 第一人稱時角色改畫成立體方塊（draw3D）
       ctx.save(); ctx.translate(s.x, s.y); ctx.scale(1, lift);
-      drawSlime(ctx, 0, 0, { head: a.head, body: a.body, t: a.t, moving: a.moving, facing: a.facing,
+      drawSlime(ctx, 0, 0, { head: a.head, body: a.body, t: a.t, moving: a.moving, running: a.running, facing: a.facing,
         size: a.me ? 1.15 : 0.9, alpha: a.me ? 1 : 0.9, label: a.me ? S.profile?.name || "" : "" });
       if (a.npc && a.npc.gift && !a.npc.found) drawStar(ctx, 0, -34, 6, t);
       ctx.restore();
@@ -1526,7 +1541,7 @@ function openFilter() {
 function openHelp() {
   openSheet(`
     <h2>怎麼玩</h2>
-    <p>・開 <b>GPS</b>，角色會跟著你在汐止走；沒開就用左下搖桿或點地圖移動。兩指可縮放，縮小可看全區。</p>
+    <p>・開 <b>GPS</b>，角色會跟著你在汐止走；沒開就用左下搖桿或點地圖移動，連點兩下會用跑的。兩指可縮放，縮小可看全區。</p>
     <p>・平常是俯視地圖，藍色虛線是你所在的里，淡紫框是學校。右上角切換：俯視、俯視跟著手機方向、第一人稱（房屋立體）。</p>
     <p>・看到問題按「＋ 回報」；沒問題可按「這裡平安」。同類別 5 公尺內會合併成同一件。</p>
     <p>・點圓點：按「我也遇到」或「我已關注」，打過電話按「我已通報」，處理好了按「已改善」，${RESOLVE_N} 個人按了就算解決，圓點會變灰。人數越多圓點越大。</p>
@@ -2264,5 +2279,5 @@ async function devHooks() {
 window.__cw = S; // 方便除錯 / 測試
 window.__cwt = { unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
   visibleReports, villageAt, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
-  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
+  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
 init();
