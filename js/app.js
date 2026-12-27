@@ -5,7 +5,9 @@ import { makeGeo, nearestArcade, polylineDist, pointInPoly, bbox, pointAlong, po
 import { drawSlime, drawBubble, roleIcon } from "./characters.js";
 import * as api from "./api.js";
 import { parseHours, hoursText, isOpenNow } from "./hours.js";
-import { loadProgress, saveProgress, missionsFor, record, levelOf, levelsFor, POINTS } from "./missions.js";
+import { loadProgress, saveProgress, missionsFor, record, levelOf, levelsFor, POINTS, today } from "./missions.js";
+import { drawActor3D } from "./actors3d.js";
+import { GIFT_COUNT, GIFT_NEAR_M, GIFT_SKINS, GIFT_DAILY, pickGift, receiveGift, giftsLeft, bagOf, isLucky } from "./gifts.js";
 
 const $ = (id) => document.getElementById(id);
 const CAT = Object.fromEntries(CATEGORIES.map((c) => [c.id, c]));
@@ -29,12 +31,12 @@ function applySettings() {
 const S = {
   map: null, geo: null, r: null, vil: null,
   profile: null, progress: null,
-  player: { x: 0, y: 0, moving: false, facing: "down", t: 0 },
+  player: { x: 0, y: 0, moving: false, facing: "down", t: 0, hx: 0, hy: 1 },
   mode: "walk", gpsWatch: null, gpsTarget: null, gpsAcc: 0,
   cam: { x: 0, y: 0, scale: 2.4, anchorY: 0.5, rot: 0 }, follow: true,
   view: "north", compass: null, compassAt: 0, moveHeading: 0, prevScale: null,
   tiltDeg: 0, arcade: null, arcadesVisited: new Set(),
-  reports: [], filters: { cats: new Set(CATEGORIES.map((c) => c.id)), days: 30, showResolved: true },
+  reports: [], filters: { cats: new Set(CATEGORIES.map((c) => c.id)), days: 30, showResolved: true, showStale: false },
   pick: null, picking: false, moveTarget: null, route: null,
   joy: { x: 0, y: 0 }, keys: new Set(),
   npcs: [], bubble: null, alerted: new Set(), walkAcc: 0, fx: null, pins: [], curVil: "",
@@ -240,6 +242,12 @@ const isAlarm = (r) => Boolean(r.resolvedAt) && lastOf(r) > new Date(r.resolvedA
 const isResolved = (r) => Boolean(r.resolvedAt) && !isAlarm(r);
 // 未連結 Google 的人開的回報，還沒有人確認
 const isUnverified = (r) => r.unverified === true || r.verified === false;
+// 同一人短時間在附近開了好幾件 → 待確認（其他人也回報或按「我也遇到」就解除）
+const isReview = (r) => r.review === true;
+// 很久沒人回應：依回報的頻率決定等多久（沒刪除，篩選可再打開）
+export const STALE_DAYS = { daily: 14, weekly: 30, sometimes: 90, once: 90 };
+const isStale = (r) => !r.resolvedAt && !r.pending && Date.now() - lastOf(r) > (STALE_DAYS[r.freq] || 90) * 86400000;
+const isFaint = (r) => isUnverified(r) || isReview(r) || isStale(r);
 const people = (r) => 1 + (+r.merged || 0) + (+r.metoo || 0);
 
 // 畫面上要顯示的回報：資料或篩選有變動才重算（每 5 秒也重算一次，讓過期的淡出）
@@ -248,7 +256,7 @@ function visibleReports() {
   if (S.vis && !S.visDirty && now - S.visAt < 5000) return S.vis;
   const since = now - S.filters.days * 86400000;
   S.vis = S.reports.filter((r) => S.filters.cats.has(r.cat) && lastOf(r) >= since
-    && (S.filters.showResolved || !isResolved(r)));
+    && (S.filters.showResolved || !isResolved(r)) && (S.filters.showStale || !isStale(r)));
   S.visDirty = false; S.visAt = now;
   return S.vis;
 }
@@ -547,9 +555,21 @@ function onTap(sx, sy) {
     if (poi.k === "chief" || poi.k === "police") return openPlace(poi);
     return openPoi(poi);
   }
-  for (const n of S.npcs) {
+  const tapNpc = (n) => {
+    if (n.gift && !n.found) {
+      const d = Math.hypot(n.x - S.player.x, n.y - S.player.y);
+      if (d < GIFT_NEAR_M * 2) return giveGift(n);
+      S.bubble = { npc: n, text: `走近一點就找得到我（約 ${Math.round(d)} 公尺）`, until: performance.now() + 3200 };
+      return;
+    }
+    S.bubble = { npc: n, text: n.gift ? "下次再來找我" : n.line(), until: performance.now() + 3200 };
+  };
+  if (use3d()) {
+    const h = (S.tapNpc3d || []).filter((q) => Math.hypot(q.x - sx, q.y - sy) < 26).pop();
+    if (h) return tapNpc(h.n);
+  } else for (const n of S.npcs) {
     const s = S.r.toScreenV(V, n.x, n.y);
-    if (Math.hypot(s.x - p.x, s.y - (p.y + 12)) < 20) { S.bubble = { npc: n, text: n.line(), until: performance.now() + 3200 }; return; }
+    if (Math.hypot(s.x - p.x, s.y - (p.y + 12)) < 20) return tapNpc(n);
   }
   if (S.mode === "walk") { S.moveTarget = w; S.follow = true; }
 }
@@ -582,6 +602,36 @@ function spawnNpcs() {
     placeNpc(n, roads);
     S.npcs.push(n);
   }
+  for (let i = 0; i < GIFT_COUNT; i++) {
+    const n = { dir: 1, speed: 0.5, pause: 0, x: 0, y: 0, t: Math.random() * 3, facing: "down", moving: false, gift: true, line: () => "" };
+    newGift(n, roads);
+    S.npcs.push(n);
+  }
+}
+// 送禮的居民：換一個地方、換一個樣子
+function newGift(n, roads) {
+  Object.assign(n, GIFT_SKINS[Math.floor(Math.random() * GIFT_SKINS.length)], { found: false, cool: 0 });
+  placeNpc(n, roads);
+}
+// 3 秒一次：走近送禮的居民就收到禮物
+function giveGift(n) {
+  if (!S.profile || n.found || n.cool > performance.now()) return;
+  const before = levelOf(S.progress.points, S.profile.role).lv;
+  const res = receiveGift(S.progress, pickGift(), today());
+  const now = performance.now();
+  if (!res) {
+    n.cool = now + 20000;
+    S.bubble = { npc: n, text: "今天的禮物送完了，明天再來找我", until: now + 3200 };
+    return;
+  }
+  n.found = true; n.respawnAt = now + 45000;
+  S.bubble = { npc: n, text: res.gift.line, until: now + 3500 };
+  toast(`${res.gift.icon ? res.gift.icon + " " : "⭐ "}${res.gift.name}（+${res.exp}${isLucky(S.progress, today()) && !res.gift.luck ? "・幸運加倍" : ""}）`, "#ca8a04");
+  saveProgress(S.progress);
+  const L = levelOf(S.progress.points, S.profile.role);
+  if (L.lv > before) showLevelUp(L);
+  updateWho();
+  scheduleSync();
 }
 // 世界方向 → 螢幕上的面向
 function facingOf(vx, vy) {
@@ -593,8 +643,14 @@ function updateNpcs(dt) {
   if (!S.npcs.length) { if (S.map.roads.length) spawnNpcs(); return; }
   const far = S.npcs.filter((n) => Math.hypot(n.x - S.player.x, n.y - S.player.y) > 500);
   if (far.length) { const roads = nearRoads(S.player.x, S.player.y); if (roads.length) for (const n of far) placeNpc(n, roads); }
+  const nowMs = performance.now();
   for (const n of S.npcs) {
     n.t += dt;
+    if (n.gift) {
+      if (n.found && nowMs > n.respawnAt) { const roads = nearRoads(S.player.x, S.player.y); if (roads.length) newGift(n, roads); }
+      if (!n.found && Math.hypot(n.x - S.player.x, n.y - S.player.y) < GIFT_NEAR_M) giveGift(n);
+      if (Math.random() < dt * 0.3) n.pause = 2 + Math.random() * 4;   // 送禮的居民走走停停
+    }
     if (n.pause > 0) { n.pause -= dt; n.moving = false; }
     else {
       n.moving = true;
@@ -604,6 +660,7 @@ function updateNpcs(dt) {
     const p = pointAlong(n.road.pts, n.s);
     n.x = p.x; n.y = p.y;
     n.facing = facingOf(p.dx * n.dir, p.dy * n.dir);
+    n.hx = p.dx * n.dir; n.hy = p.dy * n.dir;
   }
 }
 
@@ -652,6 +709,7 @@ function update(dt, now) {
   pl.moving = step > 0.02;
   if (pl.moving) {
     pl.facing = facingOf(vx, vy);
+    { const m = Math.hypot(vx, vy) || 1; pl.hx = vx / m; pl.hy = vy / m; }
     // 沒有方向感測時，用行進方向當作「手機方向」
     const hd = Math.atan2(vx, -vy);
     S.moveHeading += wrapAng(hd - S.moveHeading) * Math.min(1, dt * 2.5);
@@ -715,6 +773,18 @@ function drawSiren(ctx, x, y, t) {
   ctx.fillStyle = "rgba(255,255,255,0.8)";
   ctx.fillRect(x - 1.2, y - 5, 2.4, 4);
   ctx.restore();
+}
+
+// 第一人稱（房屋立體）時，角色也畫成立體方塊
+const use3d = () => S.tiltDeg > 20 && S.cam.scale >= 0.9;
+// 送禮居民頭上的星星（會轉）
+function drawStar(ctx, x, y, R, t) {
+  const w = Math.max(0.2, Math.abs(Math.cos(t * 2.5)));
+  ctx.save(); ctx.translate(x, y); ctx.scale(w, 1);
+  ctx.fillStyle = "#facc15"; ctx.strokeStyle = "#a16207"; ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + (i * Math.PI) / 5, rr = i % 2 ? R * 0.45 : R; ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); }
+  ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore();
 }
 
 function render(now) {
@@ -793,7 +863,8 @@ function render(now) {
         ctx.globalAlpha = 1;
       }
       if (r.pending) ctx.globalAlpha = 0.5 + 0.3 * Math.sin(t * 8);
-      else if (isUnverified(r)) ctx.globalAlpha = 0.55;
+      else if (isStale(r)) ctx.globalAlpha = 0.35;
+      else if (isFaint(r)) ctx.globalAlpha = 0.55;
       ctx.fillStyle = c.color; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2.5;
       ctx.beginPath(); ctx.arc(s.x, s.y, rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     }
@@ -818,6 +889,7 @@ function render(now) {
   const actors = [...S.npcs.map((n) => ({ ...n, npc: n })), { ...S.player, head: roleOf().head, body: bodyColor(), me: true }]
     .map((a) => ({ a, s: sc(a.x, a.y) })).sort((p, q) => p.s.y - q.s.y);
   const lift = 1 / Math.max(0.5, Math.cos(th)); // 傾斜時角色看起來仍是站著的
+  const in3d = use3d();
   for (const { a, s } of actors) {
     if (a.npc && S.cam.scale < 0.5) continue;   // 縮小看全區時不畫路人
     if (s.x < -30 || s.y < -40 || s.x > S.r.w + 30 || s.y > S.r.h + 40) continue;
@@ -825,10 +897,13 @@ function render(now) {
       ctx.fillStyle = "rgba(37,99,235,0.12)";
       ctx.beginPath(); ctx.arc(s.x, s.y, Math.min(S.gpsAcc * S.cam.scale, 160), 0, Math.PI * 2); ctx.fill();
     }
-    ctx.save(); ctx.translate(s.x, s.y); ctx.scale(1, lift);
-    drawSlime(ctx, 0, 0, { head: a.head, body: a.body, t: a.t, moving: a.moving, facing: a.facing,
-      size: a.me ? 1.15 : 0.9, alpha: a.me ? 1 : 0.9, label: a.me ? S.profile?.name || "" : "" });
-    ctx.restore();
+    if (!in3d) {   // 第一人稱時角色改畫成立體方塊（draw3D）
+      ctx.save(); ctx.translate(s.x, s.y); ctx.scale(1, lift);
+      drawSlime(ctx, 0, 0, { head: a.head, body: a.body, t: a.t, moving: a.moving, facing: a.facing,
+        size: a.me ? 1.15 : 0.9, alpha: a.me ? 1 : 0.9, label: a.me ? S.profile?.name || "" : "" });
+      if (a.npc && a.npc.gift && !a.npc.found) drawStar(ctx, 0, -34, 6, t);
+      ctx.restore();
+    }
     if (a.me && S.fx && now < S.fx.until) {   // 升級特效
       const e = 1 - (S.fx.until - now) / 2200;
       ctx.save(); ctx.fillStyle = "#facc15";
@@ -842,7 +917,7 @@ function render(now) {
   }
   if (S.bubble) {
     if (now > S.bubble.until) S.bubble = null;
-    else { const s = sc(S.bubble.npc.x, S.bubble.npc.y); drawBubble(ctx, s.x, s.y, S.bubble.text); }
+    else if (!in3d) { const s = sc(S.bubble.npc.x, S.bubble.npc.y); drawBubble(ctx, s.x, s.y, S.bubble.text); }
   }
 
   // 里長辦公處、派出所不在畫面內時，在邊緣標出方向
@@ -936,11 +1011,36 @@ function draw3D(t) {
     if (zn > zPlayer - 2) continue;
     list.push({ pts, G, T, z: (G.reduce((a, q) => a + q[2], 0) / G.length), fog: Math.min(1, Math.max(0, my / (rh * 0.22))) });
   }
+  // 角色（立體方塊）跟房子一起依遠近排序
+  S.tapNpc3d = [];
+  if (use3d()) {
+    const me = { ...S.player, head: roleOf().head, body: bodyColor(), me: true };
+    for (const a of [...S.npcs, me]) {
+      if (!a.me && S.cam.scale < 0.5) continue;
+      const q = S.r.toScreenV(V, a.x, a.y);
+      if (q.x < -40 || q.x > rw + 40 || q.y < -10 || q.y > rh + 40) continue;
+      const z = p3(q.x, q.y, 0)[2];
+      if (z > zm - 30 || (!a.me && z > zPlayer + 2)) continue;
+      const hx = a.hx ?? 0, hy = a.hy ?? 1;
+      const q2 = S.r.toScreenV(V, a.x + hx, a.y + hy);
+      let dx = q2.x - q.x, dy = q2.y - q.y; const m = Math.hypot(dx, dy) || 1; dx /= m; dy /= m;
+      list.push({ actor: a, q, dir: { x: dx, y: dy }, z, fog: Math.min(1, Math.max(0, q.y / (rh * 0.22))) });
+    }
+  }
   list.sort((a, b) => a.z - b.z);
   const poly = (qs) => { ctx.beginPath(); qs.forEach((q, i) => { const s2 = scr(q); i ? ctx.lineTo(s2[0], s2[1]) : ctx.moveTo(s2[0], s2[1]); }); ctx.closePath(); };
   ctx.lineJoin = "round";
+  const tops = [];
   for (const o of list) {
     ctx.globalAlpha = 0.25 + 0.75 * o.fog;
+    if (o.actor) {
+      const a = o.actor;
+      const top = drawActor3D(ctx, { q: o.q, dir: o.dir, p3, scr, head: a.head, body: a.body, t: a.t, moving: a.moving,
+        size: a.me ? 1.4 : 1.15, gift: Boolean(a.gift && !a.found) });
+      tops.push({ a, top });
+      if (!a.me) S.tapNpc3d.push({ x: top.x, y: top.y + 10, n: a });
+      continue;
+    }
     const n = o.G.length, walls = [];
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n;
@@ -964,6 +1064,16 @@ function draw3D(t) {
     }
   }
   ctx.globalAlpha = 1;
+  S.actors3d = tops.length;
+  // 名字與對話框
+  for (const { a, top } of tops) {
+    if (a.me && S.profile?.name) {
+      ctx.font = `11px "Cubic11", system-ui, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+      ctx.lineWidth = 3; ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.strokeText(S.profile.name, top.x, top.y - 6);
+      ctx.fillStyle = "#2b2d42"; ctx.fillText(S.profile.name, top.x, top.y - 6);
+    }
+    if (S.bubble && S.bubble.npc === a) drawBubble(ctx, top.x, top.y + (a.gift ? 14 : 26), S.bubble.text);
+  }
   // 回報點：在房屋上層用立起來的標記顯示，不會被房子擋住
   for (const r of visibleReports()) {
     const cc = CAT[r.cat]; if (!cc) continue;
@@ -978,7 +1088,7 @@ function draw3D(t) {
     ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
     const rad = Math.max(5, Math.min(11, 9 * P / (P - p3(q.x, q.y, 0)[2]) * 0.8));
     ctx.fillStyle = al ? (Math.floor(t * 4) % 2 ? "#dc2626" : "#2563eb") : res ? "#cbd5e1" : cc.color;
-    ctx.globalAlpha = isUnverified(r) && !res ? 0.6 : 1;
+    ctx.globalAlpha = isFaint(r) && !res ? (isStale(r) ? 0.4 : 0.6) : 1;
     ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(b[0], b[1], rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     ctx.globalAlpha = 1;
@@ -1157,6 +1267,13 @@ function bindSync() {
   if (api.getLink()) doSync();
 }
 
+function bagHtml() {
+  const bag = bagOf(S.progress), lucky = isLucky(S.progress, today());
+  return `${lucky ? '<p class="lucky">💰 今天幸運一整天：找到送禮的居民經驗加倍</p>' : ""}
+    ${bag.length ? `<div class="bag">${bag.map((g) => `<span><b>${g.icon}</b>${esc(g.name)} ×${g.n}</span>`).join("")}</div>` : '<p class="muted">還是空的。地圖上頭頂有星星的居民會送你東西。</p>'}
+    <p class="muted">今天還能收 ${giftsLeft(S.progress)}/${GIFT_DAILY} 份禮物</p>`;
+}
+
 function openMissions() {
   const ms = missionsFor(S.profile?.role, S.progress);
   const L = levelOf(S.progress.points, S.profile?.role);
@@ -1176,6 +1293,8 @@ function openMissions() {
     <h3>${esc(roleOf().name)}任務</h3>
     ${ms.filter((m) => !m.id.startsWith("d_")).map(row).join("")}
     <p class="muted" style="margin-top:10px">登入 +${POINTS.login}・回報 +${POINTS.report}・平安 +${POINTS.safe}・關注或我也遇到 +${POINTS.confirm}・通報 +${POINTS.call}・改善 +${POINTS.resolve}・完成任務 +${POINTS.mission}</p>
+    <h3>背包</h3>
+    ${bagHtml()}
     <h3>${esc(roleOf().name)}等級</h3>
     <div class="levels">${LV.map((l, i) => `<span class="${i + 1 === L.lv ? "sel" : i + 1 < L.lv ? "past" : ""}">Lv${i + 1} ${l.name}</span>`).join("")}</div>
     <button class="btn wide alt" id="mClose">關閉</button>`);
@@ -1348,8 +1467,12 @@ function openFilter() {
     <div class="row" id="fDays">${[7, 30, 90, 365].map((d) => `<button class="seg ${S.filters.days === d ? "sel" : ""}" data-d="${d}">${d === 365 ? "一年" : d + " 天"}</button>`).join("")}</div>
     <h3>已改善的回報</h3>
     <div class="row" id="fRes"><button class="seg ${S.filters.showResolved ? "sel" : ""}" data-v="1">顯示</button><button class="seg ${!S.filters.showResolved ? "sel" : ""}" data-v="0">隱藏</button></div>
+    <h3>很久沒人回應的</h3>
+    <div class="row" id="fStale"><button class="seg ${S.filters.showStale ? "sel" : ""}" data-v="1">顯示</button><button class="seg ${!S.filters.showStale ? "sel" : ""}" data-v="0">隱藏</button></div>
+    <p class="muted">依頻率：幾乎每天 ${STALE_DAYS.daily} 天、每週數次 ${STALE_DAYS.weekly} 天、偶爾或只有這次 ${STALE_DAYS.sometimes} 天沒有新的回報或「我也遇到」。</p>
     <button class="btn wide" id="fOk">完成</button>`);
   $("fDays").onclick = (e) => { const d = e.target.dataset.d; if (!d) return; S.filters.days = +d; [...$("fDays").children].forEach((b) => b.classList.toggle("sel", b === e.target)); };
+  $("fStale").onclick = (e) => { const v = e.target.dataset.v; if (v == null) return; S.filters.showStale = v === "1"; S.visDirty = true; [...$("fStale").children].forEach((b) => b.classList.toggle("sel", b === e.target)); };
   $("fRes").onclick = (e) => { const v = e.target.dataset.v; if (v == null) return; S.filters.showResolved = v === "1"; [...$("fRes").children].forEach((b) => b.classList.toggle("sel", b === e.target)); };
   const days0 = S.filters.days;
   $("fOk").onclick = () => { buildLegend(); closeSheet(); if (S.filters.days > days0 && api.isOnline()) refreshReports(); };
@@ -1364,6 +1487,8 @@ function openHelp() {
     <p>・點圓點：按「我也遇到」或「我已關注」，打過電話按「我已通報」，處理好了按「已改善」。</p>
     <p>・自己的回報 ${CANCEL_HOURS} 小時內可以取消。</p>
     <p>・每個角色有自己的每日任務與等級稱號，完成任務累積經驗升級；換角色經驗不變，稱號跟著換。</p>
+    <p>・頭上有星星的居民會送你經驗或小東西（大白菜、戰鬥陀螺…），走近就收到，每天最多 5 份；收到的東西在「任務」的背包。</p>
+    <p>・很久沒人回應的回報會變淡、預設不顯示，篩選裡可以打開。同一人短時間在附近回報很多件，會先標「待確認」。</p>
     <button class="btn wide" id="hOk">知道了</button>`);
   $("hOk").onclick = closeSheet;
 }
@@ -1733,7 +1858,9 @@ const channelText = (r) => {
 };
 
 function statusTag(r) {
-  const u = isUnverified(r) ? '<span class="tag unv">未驗證</span>' : "";
+  const u = (isUnverified(r) ? '<span class="tag unv">未驗證</span>' : "") +
+    (isReview(r) ? '<span class="tag unv" title="同一人短時間在附近回報多件，等其他人確認">待確認</span>' : "") +
+    (isStale(r) ? '<span class="tag done">很久沒人回應</span>' : "");
   if (isAlarm(r)) return '<span class="tag alarm">改善後又出現</span>' + u;
   if (isResolved(r)) return '<span class="tag done">已改善</span>' + u;
   if (+r.called > 0) return '<span class="tag">已通報</span>' + u;

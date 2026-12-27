@@ -1,0 +1,51 @@
+// 送禮的居民：地圖上隨機出現，走近就會送經驗或小東西。存在本機的進度裡（跟經驗一起同步）。
+export const GIFT_DAILY = 5;      // 每天最多收幾份禮物
+export const GIFT_NEAR_M = 12;    // 走到幾公尺內算找到
+export const GIFT_COUNT = 3;      // 附近同時有幾位
+
+// w：出現機率的權重
+export const GIFTS = [
+  { id: "found", name: "你找到我了！", exp: 10, w: 5, line: "你找到我了！送你一點經驗" },
+  { id: "cabbage", name: "一顆大白菜", icon: "🥬", exp: 3, w: 4, line: "市場買多了，這顆大白菜給你" },
+  { id: "tomato", name: "番茄", icon: "🍅", exp: 3, w: 3, line: "自己種的番茄，很甜喔" },
+  { id: "potato", name: "地瓜", icon: "🍠", exp: 3, w: 3, line: "剛烤好的地瓜，小心燙" },
+  { id: "bamboo", name: "綠竹筍", icon: "🎋", exp: 4, w: 2, line: "汐止的綠竹筍，煮湯很好喝" },
+  { id: "top", name: "戰鬥陀螺", icon: "🌀", exp: 5, w: 2, line: "我小時候的戰鬥陀螺，送你" },
+  { id: "flower", name: "一朵小花", icon: "🌼", exp: 3, w: 2, line: "路邊開的，送你一朵" },
+  { id: "luck", name: "撿到 100 元", icon: "💰", exp: 5, w: 1, luck: true, line: "地上有 100 元！今天幸運一整天" },
+];
+export const GIFT_SKINS = [
+  { head: "#fde68a", body: "#f472b6" }, { head: "#f5d0a9", body: "#a78bfa" },
+  { head: "#fcd34d", body: "#34d399" }, { head: "#f5d0a9", body: "#fb923c" },
+];
+
+export function pickGift(rand = Math.random) {
+  const total = GIFTS.reduce((s, g) => s + g.w, 0);
+  let x = rand() * total;
+  for (const g of GIFTS) { if ((x -= g.w) < 0) return g; }
+  return GIFTS[0];
+}
+
+export const isLucky = (p, day) => p.luck === day;
+
+// 收下禮物：加經驗（幸運日加倍）、放進背包。回傳 { exp, gift } 或 null（今天收滿了）
+export function receiveGift(p, gift, day) {
+  p.counts = p.counts || {};
+  p.items = p.items || {};
+  if ((p.counts.gift || 0) >= GIFT_DAILY) return null;
+  p.counts.gift = (p.counts.gift || 0) + 1;
+  const exp = gift.exp * (isLucky(p, day) ? 2 : 1);
+  p.points += exp;
+  p.total = p.total || {};
+  p.total.gift = (p.total.gift || 0) + 1;
+  if (gift.icon) p.items[gift.id] = (p.items[gift.id] || 0) + 1;
+  if (gift.luck) p.luck = day;
+  return { exp, gift };
+}
+
+export const giftsLeft = (p) => Math.max(0, GIFT_DAILY - ((p.counts && p.counts.gift) || 0));
+
+// 背包：[{ id, name, icon, n }]
+export function bagOf(p) {
+  return GIFTS.filter((g) => g.icon && p.items && p.items[g.id]).map((g) => ({ ...g, n: p.items[g.id] }));
+}
