@@ -200,6 +200,12 @@ export async function uploadEvidence(id, data, face = false) {
   return post({ action: "evidence", id, data, face: Boolean(face), anon: anonId() });
 }
 
+// 里長或查核單位申請陳情資料（寫進試算表「陳情資料申請」）
+export async function requestPetition(id, info) {
+  if (!API_URL) throw new Error("單機模式不能送出");
+  return post({ action: "petition", id, ...info, anon: anonId() });
+}
+
 // 取消自己的回報（24 小時內）。回傳 { removed, report }
 export async function cancel(id) {
   const mine = myEntry(id);
@@ -273,11 +279,13 @@ export const WHISPER_MAX = 300;
 
 export const myWhispers = () => readJson(WHISPER_KEY, []);
 
-export async function sendWhisper(text, about = null) {
+export const WHISPER_KINDS = ["意見", "問題回報", "資料更正", "里長或機關聯絡", "其他"];
+
+export async function sendWhisper(text, about = null, kind = "意見") {
   text = String(text || "").trim();
   if (!text) throw new Error("請輸入內容");
   if (text.length > WHISPER_MAX) throw new Error(`最多 ${WHISPER_MAX} 字`);
-  const body = { action: "whisper", anon: anonId(), text, report: about?.id || "", lat: about?.lat ?? "", lon: about?.lon ?? "" };
+  const body = { action: "whisper", anon: anonId(), text, kind, report: about?.id || "", lat: about?.lat ?? "", lon: about?.lon ?? "" };
   if (API_URL) await post(body);
   const list = myWhispers();
   list.push({ time: new Date().toISOString(), text, report: body.report });

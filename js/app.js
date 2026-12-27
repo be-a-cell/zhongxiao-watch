@@ -1,5 +1,5 @@
 import { APP_TITLE, CATEGORIES, FREQ_OPTIONS, ROLES, LOCAL_CONTACTS, NEAR_ALERT_M, ARCADE_ENTER_M, CALL_CHANNELS, RESOLVE_METHODS, PERSON_ROLES, CANCEL_HOURS,
-  HOME_VILLAGE, GOOGLE_CLIENT_ID, BODY_COLORS, SPONSOR_URL, EVIDENCE_GUIDE, EVIDENCE_MB, CONTACT_EMAIL } from "./config.js";
+  HOME_VILLAGE, GOOGLE_CLIENT_ID, BODY_COLORS, SPONSOR_URL, EVIDENCE_GUIDE, EVIDENCE_MB } from "./config.js";
 import { MapRenderer, POI_STYLE, poiShown, drawPoiIcon, VEC_SCALE } from "./render.js";
 import { makeGeo, nearestArcade, polylineDist, pointInPoly, bbox, pointAlong, polyLength } from "./geo.js";
 import { drawSlime, drawBubble, roleIcon } from "./characters.js";
@@ -1635,17 +1635,21 @@ function evidenceHtml(c, r) {
   return `<h3>證據${n ? `（${n}）` : ""}</h3>${guide}${shown}${priv}${up}`;
 }
 
-// 索取陳情資料：只提供給里長或查核單位，來信索取
+// 索取陳情資料：只提供給里長或查核單位，在遊戲裡填申請（寫進試算表，不寄信）
+const PETITION_ROLES = ["里長", "里幹事", "衛生局", "環保局", "警察局", "其他機關"];
 function petitionHtml(r) {
-  if (!CONTACT_EMAIL || String(r.id).startsWith("tmp")) return "";
-  const c = CAT[r.cat];
-  const subject = `索取陳情資料 ${r.id}`;
-  const body = `回報編號：${r.id}\n類別：${c.name}\n地點：${placeText(r.x, r.y, r)}\n\n` +
-    `單位：\n職稱：\n姓名：\n聯絡電話：\n用途（陳情、查核）：\n`;
-  const href = `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  if (String(r.id).startsWith("tmp")) return "";
   return `<details class="more"><summary>索取陳情資料</summary>
-    <p>完整紀錄（時間、頻率、人次、通報紀錄）與證據原檔，只提供給里長或查核單位（衛生局、環保局、警察局等）。請來信註明單位、職稱與聯絡電話。</p>
-    <a class="tel" href="${esc(href)}">寄信索取<b>${esc(CONTACT_EMAIL)}</b></a>
+    <p>完整紀錄（時間、頻率、人次、通報紀錄）與證據原檔，只提供給里長或查核單位（衛生局、環保局、警察局等）。確認身分後會用電話聯絡。</p>
+    <div class="petition">
+      <select id="ptRole">${PETITION_ROLES.map((x) => `<option>${x}</option>`).join("")}</select>
+      <input id="ptOrg" maxlength="30" placeholder="單位（例：汐止區忠孝里辦公處）">
+      <input id="ptTitle" maxlength="20" placeholder="職稱">
+      <input id="ptName" maxlength="20" placeholder="姓名">
+      <input id="ptTel" maxlength="20" inputmode="tel" placeholder="聯絡電話（建議機關電話）">
+      <input id="ptUse" maxlength="100" placeholder="用途（例：陳情、稽查）">
+      <button class="btn alt wide" id="ptSend">送出申請</button>
+    </div>
     <p class="muted">回報編號 ${esc(r.id)}</p></details>`;
 }
 
@@ -1825,6 +1829,18 @@ function openDetail(r) {
       } catch (e) { toast("沒送出：" + e.message); $("pAdd").disabled = false; $("pAdd").textContent = "記一台"; }
     };
   }
+  if ($("ptSend")) $("ptSend").onclick = async () => {
+    const v = (k) => $(k).value.trim();
+    const info = { role: v("ptRole"), org: v("ptOrg"), title: v("ptTitle"), name: v("ptName"), tel: v("ptTel"), use: v("ptUse") };
+    if (!info.org || !info.name) return toast("請填單位與姓名");
+    if (!/^[0-9()#+\- ]{6,20}$/.test(info.tel)) return toast("請填聯絡電話");
+    $("ptSend").disabled = true; $("ptSend").textContent = "送出中…";
+    try {
+      await api.requestPetition(r.id, info);
+      toast("已送出申請，確認身分後會電話聯絡", c.color);
+      $("ptSend").textContent = "已送出";
+    } catch (e) { toast("沒送出：" + e.message); $("ptSend").disabled = false; $("ptSend").textContent = "送出申請"; }
+  };
   if ($("dEvFile")) {
     $("dEvAdd").onclick = () => $("dEvFile").click();
     $("dEvFile").onchange = () => { const f = $("dEvFile").files[0]; if (f) uploadEvidence(r, f); };
@@ -1982,6 +1998,7 @@ function openWhisper(about = null) {
     <h2>悄悄話</h2>
     <p class="muted">只有管理者看得到・你的 ID：<b>${api.anonId()}</b></p>
     ${about ? `<p class="muted">關於：${esc(where)}</p>` : ""}
+    <select id="wKind">${api.WHISPER_KINDS.map((k) => `<option>${k}</option>`).join("")}</select>
     <textarea id="wText" maxlength="${api.WHISPER_MAX}" placeholder="想跟管理者說的話"></textarea>
     <div class="row" style="justify-content:space-between"><span class="err" id="wErr"></span><span class="muted" id="wCount">0/${api.WHISPER_MAX}</span></div>
     <button class="btn wide" id="wSend">送出</button>
@@ -1992,7 +2009,7 @@ function openWhisper(about = null) {
   $("wSend").onclick = async () => {
     $("wSend").disabled = true; $("wSend").textContent = "送出中…";
     try {
-      await api.sendWhisper($("wText").value, about);
+      await api.sendWhisper($("wText").value, about, $("wKind").value);
       toast("悄悄話已送出");
       openWhisper(about);
     } catch (e) {
