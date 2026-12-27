@@ -1372,6 +1372,7 @@ function openMenu() {
     <button class="menu-item" id="mFilter">篩選回報</button>
     <button class="menu-item" id="mHelp">怎麼玩</button>
     <button class="menu-item" id="mIcons">圖示說明</button>
+    <button class="menu-item" id="mPrivacy">隱私說明</button>
     <button class="menu-item" id="mAbout">資料來源</button>
     ${SPONSOR_URL && !IS_APP ? `<button class="menu-item" id="mSponsor">贊助</button>` : ""}
     <button class="btn wide alt" id="mClose">關閉</button>`);
@@ -1387,6 +1388,7 @@ function openMenu() {
   $("mRole").onclick = () => openProfile(false);
   $("mFilter").onclick = openFilter;
   $("mHelp").onclick = openHelp;
+  $("mPrivacy").onclick = openPrivacy;
   $("mIcons").onclick = openIcons;
   $("mAbout").onclick = () => { openSheet(`<h2>資料來源</h2>
     <p>${esc(S.map.attribution)}</p>
@@ -1843,6 +1845,8 @@ function petitionHtml(r) {
       <li>我們打電話給受理機關確認有這件案子，確認後直接在電話裡提供給承辦人。</li>
     </ol>
     <p class="muted">沒有案件編號，或是機關以外（媒體、律師、公司、個人）的申請，一律不提供。</p>
+    <p class="beta">目前是 Beta 測試版，流程還在調整，有些資料可能無法及時提供。遇到困難或有建議，歡迎告訴我們。
+      <button class="linkbtn" id="ptFeedback">用悄悄話告訴我們</button></p>
     <div class="petition">
       <select id="ptRole">${PETITION_ROLES.map((x) => `<option>${x}</option>`).join("")}</select>
       <input id="ptOrg" maxlength="30" placeholder="受理機關（例：汐止分局社后派出所、新北市環保局）">
@@ -2036,6 +2040,7 @@ function openDetail(r) {
       } catch (e) { toast("沒送出：" + e.message); $("pAdd").disabled = false; $("pAdd").textContent = "記一台"; }
     };
   }
+  if ($("ptFeedback")) $("ptFeedback").onclick = () => openWhisper(r, "問題回報");
   let ptPhoto = "";
   if ($("ptFile")) $("ptFile").onchange = async () => {
     const f = $("ptFile").files[0]; if (!f) return;
@@ -2088,6 +2093,9 @@ function openCall(r) {
     <p class="muted">${esc(placeText(r.x, r.y, r))}</p>
     <h3>透過哪個管道？</h3>
     <div class="row" id="cCh">${CALL_CHANNELS.map((ch) => `<button class="seg" data-ch="${esc(ch)}">${esc(label(ch))}</button>`).join("")}</div>
+    <h3>案件編號（選填）</h3>
+    <input id="cCase" maxlength="40" placeholder="1999、市長信箱的案件編號或報案證明單編號">
+    <p class="muted">不會公開。之後機關來查這件事時，用來對上是哪一件。</p>
     <h3>還沒通報的話</h3>
     ${stepsHtml(c)}
     ${contactRows(c, r)}
@@ -2103,15 +2111,16 @@ function openCall(r) {
   };
   $("cBack").onclick = () => openDetail(r);
   $("cOk").onclick = async () => {
+    const caseNo = $("cCase").value.trim().slice(0, 40);
     const before = { called: r.called, channels: r.channels };
     r.called = (+r.called || 0) + 1; r.channels = [...(r.channels || []), sel];
     upsertReport(r);
     track("call");
-    toast(`已記錄通報：${label(sel)}（+${POINTS.call}）`, c.color);
+    toast(`已記錄通報：${label(sel)}${caseNo ? "（含案件編號）" : ""}（+${POINTS.call}）`, c.color);
     pendingVotes.add(r.id + "called");
     openDetail(r);
     try {
-      const upd = await api.vote(r.id, "called", sel);
+      const upd = await api.vote(r.id, "called", sel, caseNo);
       if (upd) Object.assign(r, upsertReport(upd));
     } catch (err) {
       Object.assign(r, before); upsertReport(r);
@@ -2221,6 +2230,42 @@ function celebrate(done, n) {
   setTimeout(() => el.remove(), 1600);
 }
 
+// ---------- 隱私說明：誰看得到什麼 ----------
+function openPrivacy() {
+  openSheet(`
+    <h2>隱私說明</h2>
+    <p>回報是匿名的：只用手機隨機產生的玩家 ID，不需要姓名、電話或 Email。</p>
+    <h3>地圖上大家看得到</h3>
+    <ul class="steps">
+      <li>回報的類別、地點、時間、頻率、人次</li>
+      <li>通報管道（例如 1999、派出所）、改善方式</li>
+      <li>審核通過、不含人臉車牌的照片錄音影片</li>
+      <li>遮住大部分號碼的車牌（例：A**-**34）</li>
+    </ul>
+    <h3>只有管理者看得到</h3>
+    <ul class="steps">
+      <li>玩家 ID、悄悄話、改善照片</li>
+      <li>完整車牌、含人臉或車牌的證據</li>
+      <li>你填的案件編號</li>
+      <li>陳情資料申請的姓名、電話</li>
+    </ul>
+    <h3>只給受理的機關</h3>
+    <ul class="steps">
+      <li>要先有人向機關陳情或報案，並提供案件編號。</li>
+      <li>我們打給機關確認有這件案子後，才在電話裡提供完整紀錄與證據，不附玩家 ID。</li>
+      <li>不提供給機關以外的人（媒體、律師、公司、個人）。</li>
+    </ul>
+    <h3>保存與刪除</h3>
+    <ul class="steps">
+      <li>自己的回報 24 小時內可以取消。</li>
+      <li>要刪除你的資料：用悄悄話告訴我們，附上畫面上方的玩家 ID。</li>
+    </ul>
+    <p class="beta">目前是 Beta 測試版，規則可能還會調整，有變動會更新在這裡。</p>
+    <p><a href="privacy.html" target="_blank" rel="noopener">完整隱私權政策</a></p>
+    <button class="btn wide alt" id="pvWhisper">用悄悄話聯絡我們</button>`);
+  $("pvWhisper").onclick = () => openWhisper(null, "其他");
+}
+
 // ---------- 跑馬燈：最新消息在前，接著輪播各類問題怎麼處理 ----------
 export function tickerItems() {
   const news = TICKER_NEWS.filter((n) => n && n.text).map((n) => ({ text: "📢 " + n.text, url: n.url || "" }));
@@ -2271,14 +2316,14 @@ function openGuide(c) {
 }
 
 // ---------- 悄悄話（只有管理者看得到）----------
-function openWhisper(about = null) {
+function openWhisper(about = null, kind = "") {
   const sent = api.myWhispers().slice().reverse();
   const where = about ? `${CAT[about.cat]?.name || ""}・${placeText(about.x, about.y, about)}` : "";
   openSheet(`
     <h2>悄悄話</h2>
     <p class="muted">只有管理者看得到・你的 ID：<b>${api.anonId()}</b></p>
     ${about ? `<p class="muted">關於：${esc(where)}</p>` : ""}
-    <select id="wKind">${api.WHISPER_KINDS.map((k) => `<option>${k}</option>`).join("")}</select>
+    <select id="wKind">${api.WHISPER_KINDS.map((k) => `<option ${k === kind ? "selected" : ""}>${k}</option>`).join("")}</select>
     <textarea id="wText" maxlength="${api.WHISPER_MAX}" placeholder="想跟管理者說的話"></textarea>
     <div class="row" style="justify-content:space-between"><span class="err" id="wErr"></span><span class="muted" id="wCount">0/${api.WHISPER_MAX}</span></div>
     <button class="btn wide" id="wSend">送出</button>
@@ -2345,5 +2390,5 @@ async function devHooks() {
 window.__cw = S; // 方便除錯 / 測試
 window.__cwt = { unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
   visibleReports, villageAt, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
-  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
+  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
 init();

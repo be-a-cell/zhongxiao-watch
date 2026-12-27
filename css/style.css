@@ -241,3 +241,5 @@ ul.plates li b { font-family: ui-monospace, monospace; letter-spacing: 1px; }
 #tickerText { position: absolute; left: 0; top: 0; will-change: transform; }
 @keyframes tick { from { transform: translateX(var(--from)); } to { transform: translateX(var(--to)); } }
 @media (prefers-reduced-motion: reduce) { #tickerText { animation-duration: 30s !important; } }
+
+.beta { background: #fef3c7; border-left: 3px solid #f59e0b; padding: 6px 10px; border-radius: 6px; font-size: 13px; }

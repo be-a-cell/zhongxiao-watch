@@ -137,7 +137,7 @@ export async function addReport(r) {
 }
 
 // action: metoo | watch | called（called 要帶通報管道）
-export async function vote(id, action, channel = "") {
+export async function vote(id, action, channel = "", caseNo = "") {
   if (hasVoted(id, action)) return null;
   if (!API_URL) {
     const list = readLocal();
@@ -146,13 +146,13 @@ export async function vote(id, action, channel = "") {
       if (action !== "called" && myReports().some((m) => m.id === id && m.kind === "own")) throw new Error("不能確認自己的回報");
       item[action] = (item[action] || 0) + 1;
       if (action === "metoo") { item.lastAt = new Date().toISOString(); item.resolvedN = 0; }
-      if (action === "called") item.channels = [...(item.channels || []), channel];
+      if (action === "called") { item.channels = [...(item.channels || []), channel]; if (caseNo) item.cases = (+item.cases || 0) + 1; }
       writeLocal(list);
     }
     saveVote(id, action);
     return item;
   }
-  const data = await post({ action: "vote", id, kind: action, channel, anon: anonId() });
+  const data = await post({ action: "vote", id, kind: action, channel, caseNo, anon: anonId() });
   saveVote(id, action);
   return data.report;
 }
