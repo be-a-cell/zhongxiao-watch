@@ -1519,7 +1519,7 @@ async function openInvite() {
     <button class="btn wide" id="iShare">分享邀請連結</button>
     ${S.progress.invitedBy ? `<p class="muted">你已經用過好友碼 ${esc(S.progress.invitedBy)}</p>` : `
     <h3>輸入朋友的好友碼</h3>
-    <div class="row"><input id="iIn" maxlength="6" placeholder="6 個英文或數字" autocapitalize="characters" style="flex:1">
+    <div class="row"><input type="text" id="iIn" maxlength="6" placeholder="6 個英文或數字" autocapitalize="characters" style="flex:1;min-width:0;text-transform:uppercase;letter-spacing:2px">
       <button class="btn" id="iUse">送出</button></div>`}
     <p class="muted">朋友用你的好友碼加入，你們各 +${POINTS.invite}。分享一次 +${POINTS.share}（每天一次）。</p>
     <button class="btn wide alt" id="iClose">關閉</button>`);
