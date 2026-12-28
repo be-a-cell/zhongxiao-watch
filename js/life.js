@@ -10,7 +10,23 @@ export const DECOS = [
   { id: "flower", name: "手上的小花", slot: "hand", icon: "🌼" },
   { id: "balloon", name: "氣球", slot: "hand", icon: "🎈" },
   { id: "flag", name: "小旗子", slot: "hand", icon: "🚩" },
+  // 積極度、暖心值到了就拿到
+  { id: "heart", name: "愛心髮夾", slot: "head", icon: "💗", need: { warm: 15 } },
+  { id: "wreath", name: "花圈", slot: "head", icon: "🌸", need: { warm: 50 } },
+  { id: "torch", name: "手電筒", slot: "hand", icon: "🔦", need: { zeal: 30 } },
+  { id: "mega", name: "大聲公", slot: "hand", icon: "📣", need: { zeal: 80 } },
 ];
+export const needText = (d) => d.need ? (d.need.warm ? `暖心值 ${d.need.warm}` : `積極度 ${d.need.zeal}`) : "";
+// 數值到了的裝飾放進背包；回傳這次新拿到的
+export function unlockDecos(p) {
+  ensure(p);
+  const got = [];
+  for (const d of DECOS) {
+    if (!d.need || p.deco.owned.includes(d.id)) continue;
+    if ((d.need.warm && p.warm >= d.need.warm) || (d.need.zeal && p.zeal >= d.need.zeal)) { addDeco(p, d.id); got.push(d); }
+  }
+  return got;
+}
 export const DECO = Object.fromEntries(DECOS.map((d) => [d.id, d]));
 export const SLOT_NAME = { head: "頭上", face: "臉上", hand: "手上" };
 
@@ -96,7 +112,23 @@ export const EVENTS = [
     { text: "回報二手菸", zeal: 3, exp: 3, report: "smoke", result: "回報之後，常發生的地點會更清楚。" },
     { text: "不理他", result: "小孩還在咳嗽。" },
   ] },
+  { id: "cold", title: "寒流", line: "好冷…（公園長椅上的阿伯一直發抖）", options: [
+    { text: "把背包裡的食物給他", need: "food", warm: 3, exp: 3, result: "阿伯說吃了暖一點，謝謝你。" },
+    { text: "問他需不需要幫忙，打 1999", warm: 2, zeal: 2, exp: 4, result: "1999 會轉給社會局，寒流期間有關懷訪視和臨時住宿可以安排。" },
+    { text: "不理他", result: "阿伯縮著身體繼續坐著。" },
+  ] },
+  { id: "stray", title: "流浪狗", line: "有隻流浪狗一直跟著人，我女兒嚇到了。", options: [
+    { text: "打 1999 請動保處處理", zeal: 3, exp: 4, result: "動保處可以派人來捕捉或安置，不要自己追趕或餵食引來更多狗。" },
+    { text: "陪她們走到路口", warm: 2, exp: 3, result: "狗跟了一下就走開了，小女孩說謝謝。" },
+    { text: "不理他", result: "她們繞了另一條路。" },
+  ] },
+  { id: "wheel", title: "輪椅過不去", line: "騎樓停滿機車，我推輪椅過不去…", options: [
+    { text: "回報違停", zeal: 3, exp: 3, report: "parking", result: "騎樓違停可以打 110 或 1999，回報後常發生的地方會更清楚。" },
+    { text: "幫忙推輪椅繞過去", warm: 3, exp: 3, result: "你們一起從車道旁邊慢慢繞過去。" },
+    { text: "不理他", result: "他只好在旁邊等。" },
+  ] },
 ];
+export const GIFT_BACK = 0.3;   // 幫了忙（暖心 2 以上）對方送小花的機率
 export const EVENT = Object.fromEntries(EVENTS.map((e) => [e.id, e]));
 
 export function pickEvent(rand = Math.random) { return EVENTS[Math.floor(rand() * EVENTS.length)]; }
@@ -112,7 +144,7 @@ export function needItem(p, opt) {
 }
 
 // 選了某個選項：加經驗（今天的事件次數用完就只加數值）、用掉背包的東西。回傳 { exp, warm, zeal, used }
-export function choose(p, ev, opt) {
+export function choose(p, ev, opt, rand = Math.random) {
   ensure(p);
   const used = needItem(p, opt);
   if (used === null) return null;
@@ -125,5 +157,7 @@ export function choose(p, ev, opt) {
   p.zeal += opt.zeal || 0;
   p.total = p.total || {};
   p.total.event = (p.total.event || 0) + 1;
-  return { exp, warm: opt.warm || 0, zeal: opt.zeal || 0, used };
+  let gift = "";
+  if ((opt.warm || 0) >= 2 && rand() < GIFT_BACK) { p.items.flower = (p.items.flower || 0) + 1; gift = "flower"; }
+  return { exp, warm: opt.warm || 0, zeal: opt.zeal || 0, used, gift, unlocked: unlockDecos(p) };
 }

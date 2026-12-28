@@ -3,7 +3,7 @@ import { APP_TITLE, CATEGORIES, FREQ_OPTIONS, ROLES, LOCAL_CONTACTS, NEAR_ALERT_
 import { MapRenderer, POI_STYLE, poiShown, drawPoiIcon, VEC_SCALE } from "./render.js";
 import { makeGeo, nearestArcade, polylineDist, pointInPoly, bbox, pointAlong, polyLength } from "./geo.js";
 import { drawSlime, drawBubble, roleIcon } from "./characters.js";
-import { DECOS, SLOT_NAME, toggleDeco, wornOf, addZeal, zealWord, warmWord, pickEvent, choose, needItem, eventsLeft, EVENT_DAILY } from "./life.js";
+import { DECOS, SLOT_NAME, toggleDeco, wornOf, addZeal, unlockDecos, needText, zealWord, warmWord, pickEvent, choose, needItem, eventsLeft, EVENT_DAILY } from "./life.js";
 import * as api from "./api.js";
 import { parseHours, hoursText, isOpenNow } from "./hours.js";
 import { loadProgress, saveProgress, missionsFor, record, levelOf, levelsFor, POINTS, today } from "./missions.js";
@@ -1222,11 +1222,25 @@ function track(event, opts) {
   if (!S.profile) return;
   const { finished, levelUp } = record(S.progress, S.profile.role, event, opts);
   addZeal(S.progress, event);
+  showUnlocked(unlockDecos(S.progress));
   saveProgress(S.progress);
   for (const m of finished) toast(`任務完成：${m.text}（+${POINTS.mission}）`, "#16a34a");
   if (levelUp) showLevelUp(levelUp);
   updateWho();
   scheduleSync();
+}
+// 積極度、暖心值到了拿到的裝飾
+function showUnlocked(list) {
+  for (const d of list || []) {
+    const msg = `${d.icon} 拿到裝飾：${d.name}（${needText(d)}）`;
+    toast(msg, "#db2777"); addNote(msg);
+  }
+}
+// 最近的通知（只存在這支手機）
+const NOTE_KEY = "cw_notes_v1";
+const myNotes = () => { try { return JSON.parse(localStorage.getItem(NOTE_KEY) || "[]"); } catch { return []; } };
+function addNote(text) {
+  localStorage.setItem(NOTE_KEY, JSON.stringify([{ at: new Date().toISOString(), text }, ...myNotes()].slice(0, 20)));
 }
 function showLevelUp(L) {
   S.fx = { until: performance.now() + 2200 };
@@ -1418,6 +1432,7 @@ function openMissions() {
     ${ms.filter((m) => !m.id.startsWith("d_")).map(row).join("")}
     <p class="muted" style="margin-top:10px">登入 +${POINTS.login}・回報 +${POINTS.report}・平安 +${POINTS.safe}・關注或我也遇到 +${POINTS.confirm}・通報 +${POINTS.call}・改善 +${POINTS.resolve}・完成任務 +${POINTS.mission}</p>
     <p class="muted">積極度：回報、通報、改善、平安、關注，以及路上事件主動處理。暖心值：路上幫助別人。</p>
+    ${myNotes().length ? `<h3>最近</h3><div class="notes">${myNotes().slice(0, 5).map((n) => `<div><span>${esc(n.text)}</span><small>${fmtTime(n.at)}</small></div>`).join("")}</div>` : ""}
     <button class="btn wide" id="mInvite">邀請好友</button>
     <h3>${esc(roleOf().name)}等級</h3>
     <div class="levels">${LV.map((l, i) => `<span class="${i + 1 === L.lv ? "sel" : i + 1 < L.lv ? "past" : ""}">Lv${i + 1} ${l.name}</span>`).join("")}</div>
@@ -1443,8 +1458,8 @@ function openBag() {
     <h3>裝飾</h3>
     ${["head", "face", "hand"].map((slot) => `<div class="deco-row"><span class="slot">${SLOT_NAME[slot]}</span>${DECOS.filter((d) => d.slot === slot).map((d) => owned.includes(d.id)
       ? `<button class="deco ${worn[slot] === d.id ? "sel" : ""}" data-deco="${d.id}"><b>${d.icon}</b>${esc(d.name)}</button>`
-      : `<span class="deco lock"><b>？</b>還沒拿到</span>`).join("")}</div>`).join("")}
-    <p class="muted">點一下戴上，再點一下拿下。頭上有星星的居民會送裝飾。</p>
+      : `<span class="deco lock"><b>${d.need ? d.icon : "？"}</b>${d.need ? esc(needText(d)) : "還沒拿到"}</span>`).join("")}</div>`).join("")}
+    <p class="muted">點一下戴上，再點一下拿下。頭上有星星的居民會送裝飾；積極度、暖心值到了也會拿到。</p>
     <h3>物品</h3>
     ${bagHtml()}
     <button class="btn wide alt" id="bBack">回任務</button>`);
@@ -1474,8 +1489,8 @@ async function refreshSocial() {
   if (!S.profile || !api.isOnline()) return;
   try {
     for (const n of await api.fetchNotes()) {
-      if (n.type === "picked") { track("picked"); toast(`🌸 ${n.text}（+${POINTS.picked}）`, "#db2777"); }
-      else if (n.type === "invite") { track("invite"); toast(`🎉 ${n.text}（+${POINTS.invite}）`, "#16a34a"); }
+      if (n.type === "picked") { track("picked"); toast(`🌸 ${n.text}（+${POINTS.picked}）`, "#db2777"); addNote(`🌸 ${n.text}`); }
+      else if (n.type === "invite") { track("invite"); toast(`🎉 ${n.text}（+${POINTS.invite}）`, "#16a34a"); addNote(`🎉 ${n.text}`); }
     }
   } catch { /* 下次再讀 */ }
 }
@@ -1491,6 +1506,7 @@ function updateFlowers(now) {
     S.flowers = S.flowers.filter((g) => g !== f);
     track("pick");
     toast(`🌸 撿到別人留下的花，開心一整天（+${POINTS.pick}）`, "#db2777");
+    addNote("🌸 撿到別人留下的花");
   }).catch(() => { S.flowers = S.flowers.filter((g) => g !== f); });
 }
 async function scatterFlower() {
@@ -1548,6 +1564,7 @@ async function useCode(raw) {
     localStorage.removeItem(REF_KEY);
     track("invite");
     toast(`🎉 用了好友碼 ${code}（+${POINTS.invite}）`, "#16a34a");
+    addNote(`🎉 用了好友碼 ${code}`);
     if (!$("sheet").classList.contains("hidden") && $("iIn")) openInvite();
     return true;
   } catch (e) { toast(e.message); return false; }
@@ -1590,10 +1607,14 @@ function chooseEvent(n, ev, o) {
   if (L.lv > before) showLevelUp(L);
   updateWho(); scheduleSync();
   const gains = [r.exp ? `+${r.exp} 經驗` : "", r.warm ? `暖心 +${r.warm}` : "", r.zeal ? `積極 +${r.zeal}` : ""].filter(Boolean).join("・");
+  showUnlocked(r.unlocked);
+  if (r.gift) addNote("🌼 路上幫忙，對方送你一朵小花");
   openSheet(`
     <h2>${esc(ev.title)}</h2>
     <p>${esc(o.result)}</p>
     ${gains ? `<p class="ev-gain">${gains}</p>` : ""}
+    ${r.gift ? `<p class="ev-gift" id="evGift">🌼 對方送你一朵小花，可以在背包裡拿去灑花</p>` : ""}
+    ${r.unlocked.map((d) => `<p class="ev-gift">${d.icon} 拿到裝飾：${esc(d.name)}</p>`).join("")}
     ${o.report && CAT[o.report] ? `<button class="btn wide" id="evReport">在這裡回報${esc(CAT[o.report].name)}</button>` : ""}
     <button class="btn wide alt" id="evClose">好</button>`);
   $("evClose").onclick = closeSheet;
@@ -1796,7 +1817,7 @@ function openHelp() {
     <p>・點圓點：按「我也遇到」或「我已關注」，打過電話按「我已通報」，處理好了按「已改善」，${RESOLVE_N} 個人按了就算解決，圓點會變灰。人數越多圓點越大。</p>
     <p>・自己的回報 ${CANCEL_HOURS} 小時內可以取消。</p>
     <p>・每個角色有自己的每日任務與等級稱號，完成任務累積經驗升級；換角色經驗不變，稱號跟著換。</p>
-    <p>・頭上有星星的居民會送你經驗或小東西（大白菜、戰鬥陀螺…），走近就收到，每天最多 5 份；收到的東西和裝飾在「任務」角色右下的 🎒。</p>
+    <p>・頭上有星星的居民會送你經驗或小東西（大白菜、戰鬥陀螺…），走近就收到，每天最多 5 份；收到的東西和裝飾在「任務」角色右下的 🎒；積極度、暖心值到了也會拿到專屬裝飾。</p>
     <p>・背包裡的小花可以灑在路上（+${POINTS.flower}）；別人經過可能撿到，撿到的人和你都 +${POINTS.pick}。</p>
     <p>・「邀請好友」分享你的好友碼，朋友用了你們各 +${POINTS.invite}。</p>
     <p>・頭上有橘色「!」的路人有事情找你（問路、借錢、好像有煙…），走近或點他就會開始，選一個做法：主動處理加積極度，幫助別人加暖心值，不理他不扣分。</p>
@@ -2742,7 +2763,7 @@ async function devHooks() {
 }
 
 window.__cw = S; // 方便除錯 / 測試
-window.__cwt = { openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
+window.__cwt = { myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
   visibleReports, villageAt, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
   policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, startTutorial, endTutorial, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
 init();

@@ -283,3 +283,6 @@ ul.plates li b { font-family: ui-monospace, monospace; letter-spacing: 1px; }
 .tut-skip { position: fixed; left: 12px; bottom: calc(env(safe-area-inset-bottom) + 14px); pointer-events: auto; z-index: 1;
   background: rgba(255,255,255,0.9); border: 0; border-radius: 16px; padding: 6px 12px; font-size: 13px; color: #475569; }
 .fcode { font-size: 30px; letter-spacing: 6px; text-align: center; background: #fff; border: 2px dashed #2b2d42; border-radius: 12px; padding: 10px 0; margin: 4px 0 10px; }
+.ev-gift { color: #db2777; font-size: 15px; }
+.notes div { display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px dashed var(--line); font-size: 14px; }
+.notes small { color: #94a3b8; flex: none; }

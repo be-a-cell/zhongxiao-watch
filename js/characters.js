@@ -82,11 +82,33 @@ export function drawDecos(ctx, worn, facing = "down", size = 1, t = 0) {
       ctx.fillStyle = "#f97316"; ctx.strokeStyle = "rgba(0,0,0,0.45)"; ctx.lineWidth = 1;
       const wave = Math.sin(t * 5) * 1.2 * s;
       ctx.beginPath(); ctx.moveTo(hx, hy - 16 * s); ctx.lineTo(hx + side * 9 * s, hy - 13 * s + wave); ctx.lineTo(hx, hy - 10 * s); ctx.closePath(); ctx.fill(); ctx.stroke();
+    } else if (worn.hand === "torch") {
+      ctx.fillStyle = "rgba(253,224,71,0.35)";
+      ctx.beginPath(); ctx.moveTo(hx + side * 5 * s, hy - 1 * s); ctx.lineTo(hx + side * 22 * s, hy - 7 * s); ctx.lineTo(hx + side * 22 * s, hy + 5 * s); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = "#475569"; ctx.fillRect(Math.min(hx, hx + side * 6 * s), hy - 1.6 * s, 6 * s, 3.2 * s);
+      ctx.fillStyle = "#fde047"; ctx.fillRect(hx + side * 6 * s - (side < 0 ? 1.2 * s : 0), hy - 1.8 * s, 1.2 * s, 3.6 * s);
+    } else if (worn.hand === "mega") {
+      ctx.fillStyle = "#f97316"; ctx.strokeStyle = "rgba(0,0,0,0.45)";
+      ctx.beginPath(); ctx.moveTo(hx, hy - 1.5 * s); ctx.lineTo(hx + side * 8 * s, hy - 4.5 * s); ctx.lineTo(hx + side * 8 * s, hy + 3.5 * s); ctx.lineTo(hx, hy + 1.5 * s); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#fff"; ctx.fillRect(hx + side * 7.2 * s - 0.6 * s, hy - 4 * s, 1.2 * s, 7 * s);
     }
   }
   if (worn.face === "shades" && facing !== "up") {
     const ey = -bw - hw * 0.55, xs = facing === "left" ? -4.2 : facing === "right" ? -0.5 : -3.6, w = facing === "down" ? 7.4 : 5;
     ctx.fillStyle = "#111827"; ctx.fillRect(xs * s, ey - 0.5 * s, w * s, 2.6 * s);
+  }
+  if (worn.head === "heart") {
+    const x = hw * 0.28, y = top + 1.5 * s, r = 1.8 * s;
+    ctx.fillStyle = "#ec4899";
+    ctx.beginPath(); ctx.arc(x - r * 0.7, y, r, 0, 7); ctx.arc(x + r * 0.7, y, r, 0, 7); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(x - r * 1.6, y + 0.5 * s); ctx.lineTo(x + r * 1.6, y + 0.5 * s); ctx.lineTo(x, y + r * 2.2); ctx.closePath(); ctx.fill();
+  } else if (worn.head === "wreath") {
+    const cols = ["#f472b6", "#facc15", "#fb7185", "#ffffff"];
+    for (let k = 0; k < 7; k++) {
+      const a = Math.PI + (k / 6) * Math.PI;
+      ctx.fillStyle = "#16a34a"; ctx.beginPath(); ctx.arc(Math.cos(a) * hw * 0.55, top + 1 + Math.sin(a) * 2 * s, 1.6 * s, 0, 7); ctx.fill();
+      ctx.fillStyle = cols[k % 4]; ctx.beginPath(); ctx.arc(Math.cos(a) * hw * 0.55, top + Math.sin(a) * 2 * s, 1.5 * s, 0, 7); ctx.fill();
+    }
   }
   if (worn.head === "cowboy") {
     ctx.fillStyle = "#92400e";
