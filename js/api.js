@@ -296,3 +296,62 @@ export async function sendWhisper(text, about = null, kind = "意見") {
   localStorage.setItem(WHISPER_KEY, JSON.stringify(list.slice(-50)));
   return list;
 }
+
+// ---------- 邀請好友、灑花、通知 ----------
+const FCODE_KEY = "cw_fcode_v1";
+const MYFLOWER_KEY = "cw_myflowers_v1";
+const LOCAL_FLOWER_KEY = "cw_localflowers_v1";
+export const CODE_RE = /^[A-Z2-9]{6}$/;
+export const cleanCode = (s) => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6);
+
+// 我的好友碼（後台發的；單機模式在本機產生，只能給別人看）
+export async function friendCode() {
+  const saved = readJson(FCODE_KEY, null);
+  if (saved && saved.anon === anonId()) return saved.code;
+  let code;
+  if (API_URL) code = (await post({ action: "friendCode", anon: anonId() })).code;
+  else code = Array.from({ length: 6 }, () => ID_CHARS[Math.floor(Math.random() * ID_CHARS.length)]).join("");
+  localStorage.setItem(FCODE_KEY, JSON.stringify({ anon: anonId(), code }));
+  return code;
+}
+export async function useFriendCode(code) {
+  code = cleanCode(code);
+  if (!CODE_RE.test(code)) throw new Error("好友碼是 6 個英文或數字");
+  if (!API_URL) throw new Error("單機模式不能使用好友碼");
+  return post({ action: "useCode", anon: anonId(), code });
+}
+
+export const myFlowers = () => readJson(MYFLOWER_KEY, []);
+export async function dropFlower(lat, lon) {
+  let id;
+  if (API_URL) id = (await post({ action: "flower", anon: anonId(), lat, lon })).id;
+  else {
+    id = "FL" + Math.random().toString(36).slice(2, 10).toUpperCase();
+    localStorage.setItem(LOCAL_FLOWER_KEY, JSON.stringify([...readJson(LOCAL_FLOWER_KEY, []), { id, lat, lon, at: new Date().toISOString() }].slice(-50)));
+  }
+  localStorage.setItem(MYFLOWER_KEY, JSON.stringify([...myFlowers(), id].slice(-60)));
+  return id;
+}
+// 地上的花：[{ id, lat, lon, mine }]
+export async function listFlowers() {
+  const mine = new Set(myFlowers());
+  let list;
+  if (API_URL) {
+    const res = await fetch(`${API_URL}?action=flowers&t=${Date.now()}`);
+    const d = await res.json();
+    if (!d.ok) throw new Error(d.error || "讀取失敗");
+    list = d.flowers;
+  } else {
+    const since = Date.now() - 3 * 86400000;
+    list = readJson(LOCAL_FLOWER_KEY, []).filter((f) => new Date(f.at).getTime() > since);
+  }
+  return list.map((f) => ({ ...f, mine: mine.has(f.id) }));
+}
+export async function pickFlower(id) {
+  if (!API_URL) throw new Error("單機模式沒有別人的花");
+  return post({ action: "pick", anon: anonId(), id });
+}
+export async function fetchNotes() {
+  if (!API_URL) return [];
+  return (await post({ action: "notes", anon: anonId() })).notes || [];
+}

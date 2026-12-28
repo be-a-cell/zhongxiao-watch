@@ -3,6 +3,7 @@ import { APP_TITLE, CATEGORIES, FREQ_OPTIONS, ROLES, LOCAL_CONTACTS, NEAR_ALERT_
 import { MapRenderer, POI_STYLE, poiShown, drawPoiIcon, VEC_SCALE } from "./render.js";
 import { makeGeo, nearestArcade, polylineDist, pointInPoly, bbox, pointAlong, polyLength } from "./geo.js";
 import { drawSlime, drawBubble, roleIcon } from "./characters.js";
+import { DECOS, SLOT_NAME, toggleDeco, wornOf, addZeal, zealWord, warmWord, pickEvent, choose, needItem, eventsLeft, EVENT_DAILY } from "./life.js";
 import * as api from "./api.js";
 import { parseHours, hoursText, isOpenNow } from "./hours.js";
 import { loadProgress, saveProgress, missionsFor, record, levelOf, levelsFor, POINTS, today } from "./missions.js";
@@ -107,10 +108,13 @@ async function init() {
   updateWho();
   setMode("walk");
   window.addEventListener("resize", layoutStage);
+  const ref = api.cleanCode(new URLSearchParams(location.search).get("ref"));
+  if (api.CODE_RE.test(ref)) localStorage.setItem(REF_KEY, ref);   // 朋友分享的邀請連結
   if (!S.profile) openProfile(true);
   else track("login");
   bindSync();
   await refreshReports();
+  refreshSocial();
   const h = location.hash.slice(1).split(",");
   if (h.includes("demo") && !api.isOnline()) {
     if (h.includes("detail") && S.reports[0]) openDetail(S.reports[0]);
@@ -120,7 +124,7 @@ async function init() {
     if (h.includes("fp")) setView("fp");
   }
   // 地圖資料每 2 分鐘更新一次（畫面在背景時不抓，省流量也減輕後台負擔）
-  setInterval(() => { if (api.isOnline() && document.visibilityState === "visible") refreshReports(); }, 120000);
+  setInterval(() => { if (api.isOnline() && document.visibilityState === "visible") { refreshReports(); refreshSocial(); } }, 120000);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && api.isOnline() && Date.now() - (S.lastRefresh || 0) > 60000) refreshReports(); });
   requestAnimationFrame(loop);
 }
@@ -575,6 +579,7 @@ function onTap(sx, sy) {
     return openPoi(poi);
   }
   const tapNpc = (n) => {
+    if (n.event) return openEvent(n);
     if (n.gift && !n.found) {
       const d = Math.hypot(n.x - S.player.x, n.y - S.player.y);
       if (d < GIFT_NEAR_M * 2) return giveGift(n);
@@ -624,6 +629,7 @@ function spawnNpcs() {
       dir: Math.random() < 0.5 ? 1 : -1, speed: 1 + Math.random() * 0.6,
       pause: 0, x: 0, y: 0, t: Math.random() * 3, head: role.head, body: role.body, facing: "down", moving: true,
       line: () => NPC_LINES[Math.floor(Math.random() * NPC_LINES.length)],
+      event: i % 3 === 0 ? pickEvent() : null,   // 約三分之一的路人有事情找你（頭上有「!」）
     };
     placeNpc(n, roads);
     S.npcs.push(n);
@@ -652,7 +658,8 @@ function giveGift(n) {
   }
   n.found = true; n.respawnAt = now + 45000;
   S.bubble = { npc: n, text: res.gift.line, until: now + 3500 };
-  toast(`${res.gift.icon ? res.gift.icon + " " : "⭐ "}${res.gift.name}（+${res.exp}${isLucky(S.progress, today()) && !res.gift.luck ? "・幸運加倍" : ""}）`, "#ca8a04");
+  const extra = res.gift.deco ? (res.newDeco ? (wornOf(S.progress)[DECO_SLOT(res.gift.deco)] === res.gift.deco ? "新裝飾，已戴上・" : "新裝飾・") : "已經有了・") : "";
+  toast(`${res.gift.icon ? res.gift.icon + " " : "⭐ "}${res.gift.name}（${extra}+${res.exp}${isLucky(S.progress, today()) && !res.gift.luck ? "・幸運加倍" : ""}）`, "#ca8a04");
   saveProgress(S.progress);
   const L = levelOf(S.progress.points, S.profile.role);
   if (L.lv > before) showLevelUp(L);
@@ -676,6 +683,10 @@ function updateNpcs(dt) {
       if (n.found && nowMs > n.respawnAt) { const roads = nearRoads(S.player.x, S.player.y); if (roads.length) newGift(n, roads); }
       if (!n.found && Math.hypot(n.x - S.player.x, n.y - S.player.y) < GIFT_NEAR_M) giveGift(n);
       if (Math.random() < dt * 0.3) n.pause = 2 + Math.random() * 4;   // 送禮的居民走走停停
+    }
+    if (!n.gift) {
+      if (!n.event && n.evAt && nowMs > n.evAt && S.npcs.filter((m) => m.event).length < 3) { n.event = pickEvent(); n.evAt = 0; }
+      if (n.event && canAutoEvent(nowMs) && Math.hypot(n.x - S.player.x, n.y - S.player.y) < EVENT_NEAR_M) openEvent(n);
     }
     if (n.pause > 0) { n.pause -= dt; n.moving = false; }
     else {
@@ -784,6 +795,7 @@ function update(dt, now) {
   if (S.route && Math.hypot(S.route.x - pl.x, S.route.y - pl.y) < 10) { toast("已抵達"); S.route = null; }
 
   updateNpcs(dt);
+  updateFlowers(now);
   if (S.follow) { S.cam.x += (pl.x - S.cam.x) * Math.min(1, dt * 5); S.cam.y += (pl.y - S.cam.y) * Math.min(1, dt * 5); }
 }
 
@@ -831,6 +843,27 @@ function drawSiren(ctx, x, y, t) {
 // 第一人稱（房屋立體）時，角色也畫成立體方塊
 const use3d = () => S.tiltDeg > 20 && S.cam.scale >= 0.9;
 // 送禮居民頭上的星星（會轉）
+// 地上的一小束花
+function drawFlower(ctx, x, y, seed, k = 1) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(k, k);
+  const cols = ["#f472b6", "#facc15", "#fb7185", "#c084fc"];
+  for (let i = 0; i < 3; i++) {
+    const a = seed * 6.28 + i * 2.1, px = Math.cos(a) * 4, py = Math.sin(a) * 2;
+    ctx.fillStyle = cols[(Math.floor(seed * 10) + i) % 4];
+    for (let k2 = 0; k2 < 5; k2++) { const b = (k2 / 5) * Math.PI * 2; ctx.beginPath(); ctx.arc(px + Math.cos(b) * 1.8, py + Math.sin(b) * 1.8, 1.4, 0, 7); ctx.fill(); }
+    ctx.fillStyle = "#fff7ed"; ctx.beginPath(); ctx.arc(px, py, 0.9, 0, 7); ctx.fill();
+  }
+  ctx.restore();
+}
+// 有事情找你的路人：頭上的「!」
+function drawMark(ctx, x, y, t) {
+  const by = y - Math.abs(Math.sin(t * 3)) * 3;
+  ctx.save();
+  ctx.fillStyle = "#f97316"; ctx.strokeStyle = "#9a3412"; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.arc(x, by - 7, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#fff"; ctx.fillRect(x - 1.2, by - 11.5, 2.4, 6); ctx.fillRect(x - 1.2, by - 4, 2.4, 2.2);
+  ctx.restore();
+}
 function drawStar(ctx, x, y, R, t) {
   const w = Math.max(0.2, Math.abs(Math.cos(t * 2.5)));
   ctx.save(); ctx.translate(x, y); ctx.scale(w, 1);
@@ -946,6 +979,24 @@ function render(now) {
     ctx.beginPath(); ctx.arc(s.x, s.y, 7, 0, Math.PI * 2); ctx.fill();
   }
 
+  // 地上的花
+  if (S.cam.scale >= 0.5) for (const f of S.flowers) {
+    const q = sc(f.x, f.y);
+    if (q.x < -20 || q.y < -20 || q.x > S.r.w + 20 || q.y > S.r.h + 20) continue;
+    drawFlower(ctx, q.x, q.y, f.seed, Math.min(1.4, 0.7 + S.cam.scale * 0.35));
+  }
+  if (S.petals && now < S.petals.until) {   // 灑花的花瓣
+    const e = 1 - (S.petals.until - now) / 1600, q = sc(S.player.x, S.player.y);
+    ctx.save();
+    for (let i = 0; i < 14; i++) {
+      const ang = (i / 14) * Math.PI * 2 + i, rr = 6 + e * (20 + (i % 4) * 6);
+      ctx.globalAlpha = 1 - e;
+      ctx.fillStyle = ["#f9a8d4", "#fde047", "#fda4af", "#fff"][i % 4];
+      ctx.beginPath(); ctx.ellipse(q.x + Math.cos(ang) * rr, q.y - 20 * (1 - e) + Math.sin(ang) * rr * 0.6 + e * 10, 2.6, 1.6, ang, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+  }
+
   // 角色（依螢幕 y 排序）
   const actors = [...S.npcs.map((n) => ({ ...n, npc: n })), { ...S.player, head: roleOf().head, body: bodyColor(), me: true }]
     .map((a) => ({ a, s: sc(a.x, a.y) })).sort((p, q) => p.s.y - q.s.y);
@@ -961,8 +1012,9 @@ function render(now) {
     if (!in3d) {   // 第一人稱時角色改畫成立體方塊（draw3D）
       ctx.save(); ctx.translate(s.x, s.y); ctx.scale(1, lift);
       drawSlime(ctx, 0, 0, { head: a.head, body: a.body, t: a.t, moving: a.moving, running: a.running, facing: a.facing,
-        size: a.me ? 1.15 : 0.9, alpha: a.me ? 1 : 0.9, label: a.me ? S.profile?.name || "" : "" });
+        size: a.me ? 1.15 : 0.9, alpha: a.me ? 1 : 0.9, label: a.me ? S.profile?.name || "" : "", deco: a.me ? wornOf(S.progress) : null });
       if (a.npc && a.npc.gift && !a.npc.found) drawStar(ctx, 0, -34, 6, t);
+      if (a.npc && a.npc.event) drawMark(ctx, 0, -32, t);
       ctx.restore();
     }
     if (a.me && S.fx && now < S.fx.until) {   // 升級特效
@@ -1097,7 +1149,7 @@ function draw3D(t) {
     if (o.actor) {
       const a = o.actor;
       const top = drawActor3D(ctx, { q: o.q, dir: o.dir, p3, scr, head: a.head, body: a.body, t: a.t, moving: a.moving, running: a.running,
-        size: a.me ? 1.4 : 1.15, gift: Boolean(a.gift && !a.found) });
+        size: a.me ? 1.4 : 1.15, gift: Boolean(a.gift && !a.found), deco: a.me ? wornOf(S.progress) : null });
       tops.push({ a, top });
       if (!a.me) S.tapNpc3d.push({ x: top.x, y: top.y + 10, n: a });
       continue;
@@ -1133,6 +1185,7 @@ function draw3D(t) {
       ctx.lineWidth = 3; ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.strokeText(S.profile.name, top.x, top.y - 6);
       ctx.fillStyle = "#2b2d42"; ctx.fillText(S.profile.name, top.x, top.y - 6);
     }
+    if (a.npc && a.npc.event) drawMark(ctx, top.x, top.y - 8, t);
     if (S.bubble && S.bubble.npc === a) drawBubble(ctx, top.x, top.y + (a.gift ? 14 : 26), S.bubble.text);
   }
   // 回報點：在房屋上層用立起來的標記顯示，不會被房子擋住
@@ -1168,6 +1221,7 @@ function roleOf() { return ROLES.find((r) => r.id === S.profile?.role) || ROLES[
 function track(event, opts) {
   if (!S.profile) return;
   const { finished, levelUp } = record(S.progress, S.profile.role, event, opts);
+  addZeal(S.progress, event);
   saveProgress(S.progress);
   for (const m of finished) toast(`任務完成：${m.text}（+${POINTS.mission}）`, "#16a34a");
   if (levelUp) showLevelUp(levelUp);
@@ -1255,7 +1309,7 @@ function openProfile(first) {
     if (firstTime) track("login");
     scheduleSync();
   };
-  $("pOk").onclick = () => { save(); closeSheet(); if (first) startTutorial(); };
+  $("pOk").onclick = () => { save(); closeSheet(); if (first) { startTutorial(); applyRef(); } };
   if ($("gSync")) $("gSync").onclick = async () => { save(); await doSync(); toast("已同步"); openProfile(false); };
   if ($("gUnlink")) $("gUnlink").onclick = async () => { await api.unlinkAccount().catch(() => {}); toast("已取消連結"); openProfile(false); };
   if ($("gBtn")) {
@@ -1328,11 +1382,14 @@ function bindSync() {
   if (api.getLink()) doSync();
 }
 
+const DECO_SLOT = (id) => DECOS.find((d) => d.id === id)?.slot || "";
 function bagHtml() {
   const bag = bagOf(S.progress), lucky = isLucky(S.progress, today());
   return `${lucky ? '<p class="lucky">💰 今天幸運一整天：找到送禮的居民經驗加倍</p>' : ""}
     ${bag.length ? `<div class="bag">${bag.map((g) => `<span><b>${g.icon}</b>${esc(g.name)} ×${g.n}</span>`).join("")}</div>` : '<p class="muted">還是空的。地圖上頭頂有星星的居民會送你東西。</p>'}
-    <p class="muted">今天還能收 ${giftsLeft(S.progress)}/${GIFT_DAILY} 份禮物</p>`;
+    ${S.progress.items?.flower > 0 ? `<button class="btn wide" id="bFlower">🌼 在這裡灑花（+${POINTS.flower}）</button>
+    <p class="muted">別人經過可能撿到，撿到的人和你都會加經驗。</p>` : ""}
+    <p class="muted">食物和 100 元可以在路上的事件送人。今天還能收 ${giftsLeft(S.progress)}/${GIFT_DAILY} 份禮物</p>`;
 }
 
 function openMissions() {
@@ -1342,30 +1399,216 @@ function openMissions() {
   const row = (m) => `<div class="mission ${m.done ? "done" : ""}"><span style="flex:1">${m.done ? "✓ " : ""}${esc(m.text)}</span>
       <span class="bar"><i style="width:${(m.value / m.goal) * 100}%"></i></span>
       <span class="muted">${m.type === "walk" ? m.value + "/" + m.goal + "m" : m.value + "/" + m.goal}</span></div>`;
+  const zeal = +S.progress.zeal || 0, warm = +S.progress.warm || 0;
   openSheet(`
-    <div class="level">
-      <div class="lv">Lv${L.lv}</div>
-      <div style="flex:1"><b>${esc(L.name)}</b>
+    <div class="me-card">
+      <div class="me-av"><canvas id="meAv" width="100" height="120"></canvas>
+        <button class="me-bag" id="mBag" aria-label="背包">🎒</button></div>
+      <div class="me-st">
+        <div class="me-lv"><span class="lv">Lv${L.lv}</span><b>${esc(L.name)}</b></div>
         <div class="xp"><i style="width:${Math.round(L.ratio * 100)}%"></i></div>
-        <span class="muted">${S.progress.points} 經驗${L.to ? `・再 ${L.to - S.progress.points} 升到 ${esc(LV[L.lv].name)}` : "・最高等級"}</span></div>
+        <span class="muted">${S.progress.points} 經驗${L.to ? `・再 ${L.to - S.progress.points} 升到 ${esc(LV[L.lv].name)}` : "・最高等級"}</span>
+        <div class="stat" id="mZeal"><span>積極度</span><b>${zeal}</b><small>${esc(zealWord(zeal))}</small></div>
+        <div class="stat" id="mWarm"><span>暖心值</span><b>${warm}</b><small>${esc(warmWord(warm))}</small></div>
+      </div>
     </div>
     <h3>每日任務</h3>
     ${ms.filter((m) => m.id.startsWith("d_")).map(row).join("")}
     <h3>${esc(roleOf().name)}任務</h3>
     ${ms.filter((m) => !m.id.startsWith("d_")).map(row).join("")}
     <p class="muted" style="margin-top:10px">登入 +${POINTS.login}・回報 +${POINTS.report}・平安 +${POINTS.safe}・關注或我也遇到 +${POINTS.confirm}・通報 +${POINTS.call}・改善 +${POINTS.resolve}・完成任務 +${POINTS.mission}</p>
-    <h3>背包</h3>
-    ${bagHtml()}
+    <p class="muted">積極度：回報、通報、改善、平安、關注，以及路上事件主動處理。暖心值：路上幫助別人。</p>
+    <button class="btn wide" id="mInvite">邀請好友</button>
     <h3>${esc(roleOf().name)}等級</h3>
     <div class="levels">${LV.map((l, i) => `<span class="${i + 1 === L.lv ? "sel" : i + 1 < L.lv ? "past" : ""}">Lv${i + 1} ${l.name}</span>`).join("")}</div>
     <button class="btn wide alt" id="mClose">關閉</button>`);
   $("mClose").onclick = closeSheet;
+  drawAvatar($("meAv"));
+  $("mBag").onclick = openBag;
+  $("mInvite").onclick = openInvite;
+}
+
+// 我的居民（戴著裝飾）
+function drawAvatar(c) {
+  if (!c) return;
+  const ctx = c.getContext("2d");
+  ctx.clearRect(0, 0, c.width, c.height);
+  drawSlime(ctx, c.width * 0.44, c.height - 6, { head: roleOf().head, body: bodyColor(), size: 2.6, deco: wornOf(S.progress), t: 0.3 });
+}
+function openBag() {
+  const p = S.progress, worn = wornOf(p), owned = p.deco?.owned || [];
+  openSheet(`
+    <h2>背包</h2>
+    <div class="bag-av"><canvas id="bagAv" width="100" height="120"></canvas></div>
+    <h3>裝飾</h3>
+    ${["head", "face", "hand"].map((slot) => `<div class="deco-row"><span class="slot">${SLOT_NAME[slot]}</span>${DECOS.filter((d) => d.slot === slot).map((d) => owned.includes(d.id)
+      ? `<button class="deco ${worn[slot] === d.id ? "sel" : ""}" data-deco="${d.id}"><b>${d.icon}</b>${esc(d.name)}</button>`
+      : `<span class="deco lock"><b>？</b>還沒拿到</span>`).join("")}</div>`).join("")}
+    <p class="muted">點一下戴上，再點一下拿下。頭上有星星的居民會送裝飾。</p>
+    <h3>物品</h3>
+    ${bagHtml()}
+    <button class="btn wide alt" id="bBack">回任務</button>`);
+  drawAvatar($("bagAv"));
+  document.querySelectorAll("[data-deco]").forEach((b) => (b.onclick = () => {
+    toggleDeco(S.progress, b.dataset.deco);
+    saveProgress(S.progress); scheduleSync();
+    const w = wornOf(S.progress);
+    document.querySelectorAll("[data-deco]").forEach((x) => x.classList.toggle("sel", Object.values(w).includes(x.dataset.deco)));
+    drawAvatar($("bagAv"));
+  }));
+  $("bBack").onclick = openMissions;
+  if ($("bFlower")) $("bFlower").onclick = scatterFlower;
+}
+
+// ---------- 灑花、邀請好友、通知 ----------
+const REF_KEY = "cw_ref_v1";
+const FLOWER_NEAR_M = 8, PICK_CHANCE = 0.6;
+S.flowers = [];
+const seedOf = (id) => { let h = 0; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) % 1000; return h / 1000; };
+async function refreshSocial() {
+  try {
+    const list = await api.listFlowers();
+    const tried = new Set(S.flowers.filter((f) => f.tried).map((f) => f.id));
+    S.flowers = list.map((f) => ({ ...f, ...S.geo.toXY(+f.lat, +f.lon), seed: seedOf(f.id), tried: tried.has(f.id) }));
+  } catch { /* 花讀不到不影響地圖 */ }
+  if (!S.profile || !api.isOnline()) return;
+  try {
+    for (const n of await api.fetchNotes()) {
+      if (n.type === "picked") { track("picked"); toast(`🌸 ${n.text}（+${POINTS.picked}）`, "#db2777"); }
+      else if (n.type === "invite") { track("invite"); toast(`🎉 ${n.text}（+${POINTS.invite}）`, "#16a34a"); }
+    }
+  } catch { /* 下次再讀 */ }
+}
+// 走過別人留下的花：隨機撿到（每朵只試一次）
+function updateFlowers(now) {
+  if (!S.profile || S.tut || !S.flowers.length || (S.pickBusy && now < S.pickBusy)) return;
+  const f = S.flowers.find((g) => !g.mine && !g.tried && Math.hypot(g.x - S.player.x, g.y - S.player.y) < FLOWER_NEAR_M);
+  if (!f) return;
+  f.tried = true;
+  if (Math.random() > PICK_CHANCE || !api.isOnline()) return;
+  S.pickBusy = now + 3000;
+  api.pickFlower(f.id).then(() => {
+    S.flowers = S.flowers.filter((g) => g !== f);
+    track("pick");
+    toast(`🌸 撿到別人留下的花，開心一整天（+${POINTS.pick}）`, "#db2777");
+  }).catch(() => { S.flowers = S.flowers.filter((g) => g !== f); });
+}
+async function scatterFlower() {
+  if (!(S.progress.items?.flower > 0)) return toast("背包沒有小花");
+  const ll = S.geo.toLatLon(S.player.x, S.player.y);
+  const btn = $("bFlower"); if (btn) btn.disabled = true;
+  try {
+    const id = await api.dropFlower(+ll.lat.toFixed(5), +ll.lon.toFixed(5));
+    S.progress.items.flower--; if (!S.progress.items.flower) delete S.progress.items.flower;
+    S.flowers.push({ id, x: S.player.x, y: S.player.y, mine: true, seed: seedOf(id) });
+    S.petals = { until: performance.now() + 1600 };
+    track("flower");
+    toast(`🌸 在這裡灑了花（+${POINTS.flower}）`, "#db2777");
+    closeSheet();
+  } catch (e) {
+    toast("灑花沒成功：" + e.message);
+    if (btn) btn.disabled = false;
+  }
+}
+const inviteUrl = (code) => `${location.origin}${location.pathname}?ref=${code}`;
+async function openInvite() {
+  openSheet(`
+    <h2>邀請好友</h2>
+    <p class="muted">我的好友碼</p>
+    <div class="fcode" id="iCode">…</div>
+    <button class="btn wide" id="iShare">分享邀請連結</button>
+    ${S.progress.invitedBy ? `<p class="muted">你已經用過好友碼 ${esc(S.progress.invitedBy)}</p>` : `
+    <h3>輸入朋友的好友碼</h3>
+    <div class="row"><input id="iIn" maxlength="6" placeholder="6 個英文或數字" autocapitalize="characters" style="flex:1">
+      <button class="btn" id="iUse">送出</button></div>`}
+    <p class="muted">朋友用你的好友碼加入，你們各 +${POINTS.invite}。分享一次 +${POINTS.share}（每天一次）。</p>
+    <button class="btn wide alt" id="iClose">關閉</button>`);
+  $("iClose").onclick = closeSheet;
+  let code = "";
+  try { code = await api.friendCode(); if ($("iCode")) $("iCode").textContent = code; }
+  catch (e) { if ($("iCode")) $("iCode").textContent = "—"; toast("好友碼讀取失敗：" + e.message); }
+  $("iShare").onclick = async () => {
+    if (!code) return;
+    const url = inviteUrl(code), text = `一起來巡守汐止！好友碼 ${code}`;
+    try {
+      if (navigator.share) await navigator.share({ title: APP_TITLE, text, url });
+      else { await navigator.clipboard.writeText(`${text} ${url}`); toast("已複製邀請連結"); }
+    } catch (e) { if (e && e.name === "AbortError") return; }
+    const had = S.progress.counts.share;
+    track("share");
+    if (!had) toast(`分享好友碼（+${POINTS.share}）`, "#16a34a");
+  };
+  if ($("iUse")) $("iUse").onclick = () => useCode($("iIn").value);
+}
+async function useCode(raw) {
+  const code = api.cleanCode(raw);
+  try {
+    await api.useFriendCode(code);
+    S.progress.invitedBy = code;
+    localStorage.removeItem(REF_KEY);
+    track("invite");
+    toast(`🎉 用了好友碼 ${code}（+${POINTS.invite}）`, "#16a34a");
+    if (!$("sheet").classList.contains("hidden") && $("iIn")) openInvite();
+    return true;
+  } catch (e) { toast(e.message); return false; }
+}
+// 第一次建立角色：從朋友的邀請連結進來就自動用好友碼
+function applyRef() {
+  const ref = localStorage.getItem(REF_KEY);
+  if (ref && api.isOnline() && !S.progress.invitedBy) useCode(ref);
+}
+
+// ---------- 路上的小事件 ----------
+const EVENT_NEAR_M = 10;
+const canAutoEvent = (now) => S.profile && !S.tut && $("sheet").classList.contains("hidden") && now > (S.evCool || 0) && eventsLeft(S.progress) > 0;
+const ITEM_NAME = { cabbage: "大白菜", tomato: "番茄", potato: "地瓜", bamboo: "綠竹筍", luck: "100 元" };
+function openEvent(n) {
+  const ev = n.event;
+  if (!ev || !S.profile) return;
+  S.evCool = performance.now() + 30000;
+  n.pause = 8;
+  S.eventNpc = n;
+  openSheet(`
+    <h2>${esc(ev.title)}</h2>
+    <div class="ev-line"><span id="evWho"></span><p>「${esc(ev.line)}」</p></div>
+    <div class="ev-opts">${ev.options.map((o, i) => {
+      const it = needItem(S.progress, o);
+      const note = it === null ? `背包沒有${o.need === "luck" ? " 100 元" : "食物"}` : it ? `用掉${ITEM_NAME[it] || ""}` : "";
+      return `<button class="btn wide ${o.warm || o.zeal ? "" : "alt"}" data-ev="${i}" ${it === null ? "disabled" : ""}>${esc(o.text)}${note ? `<small>（${note}）</small>` : ""}</button>`;
+    }).join("")}</div>
+    ${eventsLeft(S.progress) ? "" : `<p class="muted">今天的事件經驗已滿（${EVENT_DAILY} 次）</p>`}`);
+  $("evWho").appendChild(roleIcon({ head: n.head, body: n.body }));
+  document.querySelectorAll("[data-ev]").forEach((b) => (b.onclick = () => chooseEvent(n, ev, ev.options[+b.dataset.ev])));
+}
+function chooseEvent(n, ev, o) {
+  const before = levelOf(S.progress.points, S.profile.role).lv;
+  const r = choose(S.progress, ev, o);
+  if (!r) return;
+  n.event = null; n.evAt = performance.now() + 60000; n.pause = 1.5;
+  saveProgress(S.progress);
+  const L = levelOf(S.progress.points, S.profile.role);
+  if (L.lv > before) showLevelUp(L);
+  updateWho(); scheduleSync();
+  const gains = [r.exp ? `+${r.exp} 經驗` : "", r.warm ? `暖心 +${r.warm}` : "", r.zeal ? `積極 +${r.zeal}` : ""].filter(Boolean).join("・");
+  openSheet(`
+    <h2>${esc(ev.title)}</h2>
+    <p>${esc(o.result)}</p>
+    ${gains ? `<p class="ev-gain">${gains}</p>` : ""}
+    ${o.report && CAT[o.report] ? `<button class="btn wide" id="evReport">在這裡回報${esc(CAT[o.report].name)}</button>` : ""}
+    <button class="btn wide alt" id="evClose">好</button>`);
+  $("evClose").onclick = closeSheet;
+  if ($("evReport")) $("evReport").onclick = () => {
+    const g = guessAddress(S.player.x, S.player.y);
+    openReportForm({ cat: o.report, at: localInput(new Date()), freq: "once", x: S.player.x, y: S.player.y, picked: false,
+      addr: { road: g.road, lane: g.lane, alley: g.alley, no: "", sub: "", floor: "" } });
+  };
 }
 
 function openMenu() {
   openSheet(`
     <h2>選單</h2>
     <button class="menu-item" id="mWhisper">悄悄話</button>
+    <button class="menu-item" id="mInviteM">邀請好友</button>
     <button class="menu-item" id="mChief">里長與派出所</button>
     <div class="menu-item setting"><span>移動鍵位置</span><span class="row"><button class="seg ${S.settings.joy === "left" ? "sel" : ""}" data-joy="left">左下</button><button class="seg ${S.settings.joy === "right" ? "sel" : ""}" data-joy="right">右下</button></span></div>
     <button class="menu-item" id="mRole">我的居民（名稱、衣服、帳戶）</button>
@@ -1378,6 +1621,7 @@ function openMenu() {
     ${SPONSOR_URL && !IS_APP ? `<button class="menu-item" id="mSponsor">贊助</button>` : ""}
     <button class="btn wide alt" id="mClose">關閉</button>`);
   $("mWhisper").onclick = () => openWhisper();
+  $("mInviteM").onclick = openInvite;
   if ($("mSponsor")) $("mSponsor").onclick = openSponsor;
   $("mChief").onclick = () => openContacts(S.curVil || HOME_VILLAGE);
   document.querySelectorAll("[data-joy]").forEach((b) => (b.onclick = () => {
@@ -1552,7 +1796,10 @@ function openHelp() {
     <p>・點圓點：按「我也遇到」或「我已關注」，打過電話按「我已通報」，處理好了按「已改善」，${RESOLVE_N} 個人按了就算解決，圓點會變灰。人數越多圓點越大。</p>
     <p>・自己的回報 ${CANCEL_HOURS} 小時內可以取消。</p>
     <p>・每個角色有自己的每日任務與等級稱號，完成任務累積經驗升級；換角色經驗不變，稱號跟著換。</p>
-    <p>・頭上有星星的居民會送你經驗或小東西（大白菜、戰鬥陀螺…），走近就收到，每天最多 5 份；收到的東西在「任務」的背包。</p>
+    <p>・頭上有星星的居民會送你經驗或小東西（大白菜、戰鬥陀螺…），走近就收到，每天最多 5 份；收到的東西和裝飾在「任務」角色右下的 🎒。</p>
+    <p>・背包裡的小花可以灑在路上（+${POINTS.flower}）；別人經過可能撿到，撿到的人和你都 +${POINTS.pick}。</p>
+    <p>・「邀請好友」分享你的好友碼，朋友用了你們各 +${POINTS.invite}。</p>
+    <p>・頭上有橘色「!」的路人有事情找你（問路、借錢、好像有煙…），走近或點他就會開始，選一個做法：主動處理加積極度，幫助別人加暖心值，不理他不扣分。</p>
     <p>・很久沒人回應的回報會變淡、預設不顯示，篩選裡可以打開。同一人短時間在附近回報很多件，會先標「待確認」。</p>
     <button class="btn wide" id="hOk">知道了</button>`);
   $("hOk").onclick = closeSheet;
@@ -2346,12 +2593,14 @@ function openPrivacy() {
       <li>通報管道（例如 1999、派出所）、改善方式</li>
       <li>審核通過、不含人臉車牌的照片錄音影片</li>
       <li>遮住大部分號碼的車牌（例：A**-**34）</li>
+      <li>灑在路上的花（只有位置，不顯示是誰灑的）</li>
     </ul>
     <h3>只有管理者看得到</h3>
     <ul class="steps">
       <li>玩家 ID、悄悄話、改善照片</li>
       <li>完整車牌、含人臉或車牌的證據</li>
       <li>你填的案件編號</li>
+      <li>好友碼是誰的、誰撿到誰的花</li>
       <li>陳情資料申請的姓名、電話</li>
     </ul>
     <h3>只給受理的機關</h3>
@@ -2493,7 +2742,7 @@ async function devHooks() {
 }
 
 window.__cw = S; // 方便除錯 / 測試
-window.__cwt = { unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
+window.__cwt = { openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
   visibleReports, villageAt, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
   policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, startTutorial, endTutorial, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
 init();

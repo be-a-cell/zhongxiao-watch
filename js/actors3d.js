@@ -1,6 +1,8 @@
 // 第一人稱的立體角色：身體、頭各是一個方塊（跟 2D 一樣的雙色方塊，會一跳一跳）
 // p3(cx, cy, h)：地面畫布座標 + 高度 → 3D；scr(q)：3D → 螢幕。由 app.js 的 draw3D 提供，跟立體房屋同一組投影。
 
+import { drawDecos } from "./characters.js";
+
 const LIGHT = [-0.6, -0.8];
 
 function rgb(hex) {
@@ -31,7 +33,7 @@ function poly(ctx, scr, qs) {
 }
 
 // 畫一個角色；回傳頭頂的螢幕位置（放名字、對話框、點擊判定用）
-export function drawActor3D(ctx, { q, dir, p3, scr, head, body, t = 0, moving = false, running = false, size = 1, gift = false }) {
+export function drawActor3D(ctx, { q, dir, p3, scr, head, body, t = 0, moving = false, running = false, size = 1, gift = false, deco = null }) {
   const run = running && moving;
   const hopRate = run ? 6.5 : 3.5, hopH = (run ? 3.5 : 5) * size;
   let h = 0, sq;
@@ -91,6 +93,13 @@ export function drawActor3D(ctx, { q, dir, p3, scr, head, body, t = 0, moving = 
     }
   }
   const top = scr(p3(q.x, q.y, h + bh + hh));
+  if (deco && (deco.head || deco.face || deco.hand)) {   // 裝飾：照 2D 的畫法，縮放到立體角色的高度
+    const foot = scr(p3(q.x, q.y, h)), k = Math.max(0.05, (foot[1] - top[1]) / (bh + hh));
+    const fr = parts[1].box.sides.find((s) => s.front), bk = parts[1].box.sides[2];
+    ctx.save(); ctx.translate(foot[0], foot[1]); ctx.scale(k, k);
+    drawDecos(ctx, deco, fr.z > bk.z ? "down" : "up", size, t);
+    ctx.restore();
+  }
   if (gift) {   // 送禮的居民：頭上轉動的星星
     const s = scr(p3(q.x, q.y, h + bh + hh + 10 * size)), R = 6 * size * (0.85 + 0.15 * Math.sin(t * 4));
     const w = Math.abs(Math.cos(t * 2.5));

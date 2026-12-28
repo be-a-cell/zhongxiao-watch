@@ -9,11 +9,13 @@ export function levelsFor(roleId) {
   return LEVEL_PTS.map((pts, i) => ({ pts, name: role.titles[i] }));
 }
 export const LEVELS = levelsFor("resident");
-export const POINTS = { login: 3, report: 5, safe: 2, confirm: 2, call: 3, resolve: 5, mission: 10 };
+export const POINTS = { login: 3, report: 5, safe: 2, confirm: 2, call: 3, resolve: 5, mission: 10,
+  flower: 2, share: 2, invite: 15, pick: 3, picked: 3 };
 
 // 每個角色都有的每日任務（其餘依角色不同，見 config.js）
 export const DAILY = [
   { id: "d_login", text: "登入巡視", type: "login", goal: 1 },
+  { id: "d_kind", text: "在路上灑花，或分享好友碼", type: "kind", goal: 1 },
 ];
 
 export function today(d = new Date()) {
@@ -55,6 +57,8 @@ function countFor(m, c) {
     case "arcade": return c.arcade || 0;
     case "safe": return c.safe || 0;
     case "call": return c.call || 0;
+    case "care": return (c.call || 0) + (c.confirm || 0);   // 通報、關注、我也遇到都算，不一定要打電話
+    case "kind": return (c.flower || 0) + (c.share || 0);
     default: return 0;
   }
 }
@@ -78,6 +82,9 @@ export function record(p, roleId, event, opts = {}) {
   }
   else if (event === "call") { add("call"); gain("call"); }
   else if (event === "resolve") { add("resolve"); gain("resolve"); }
+  else if (event === "flower") { add("flower"); gain("flower"); }
+  else if (event === "share") { if (c.share) return { finished: [], levelUp: null }; add("share"); gain("share"); }   // 分享每天算一次
+  else if (event === "invite" || event === "pick" || event === "picked") { add(event); gain(event); }
   else if (event === "walk") add("walk", opts.meters || 0);
   else if (event === "visit") { if (!c[`visit:${opts.target}`]) add(`visit:${opts.target}`); }
   else if (event === "arcade") add("arcade");

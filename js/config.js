@@ -265,7 +265,7 @@ export const ROLES = [
       { id: "s_walk", text: "在店家附近巡 200 公尺", type: "walk", goal: 200 },
       { id: "s_clutter", text: "人行道雜物，回報或確認 1 件", type: "any", cat: "clutter", goal: 1 },
       { id: "s_safe", text: "店門口回報 1 次平安", type: "safe", goal: 1 },
-      { id: "s_call", text: "打電話通報 1 件，按「我已通報」", type: "call", goal: 1 },
+      { id: "s_care", text: "通報、關注或「我也遇到」1 件", type: "care", goal: 1 },
     ],
   },
   {
