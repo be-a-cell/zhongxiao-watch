@@ -218,7 +218,7 @@ async function refreshReports() {
   try {
     const list = await api.listReports(S.filters.days);
     S.lastRefresh = Date.now();
-    const pending = S.reports.filter((r) => r.pending);
+    const pending = S.reports.filter((r) => r.pending || r.practice);
     S.reports = [...list.map((r) => ({ ...r, ...S.geo.toXY(+r.lat, +r.lon) })), ...pending];
     if (api.isOnline()) await Promise.all(list.map((r) => api.adoptMine(r).catch(() => {})));
     buildLegend();
@@ -1255,7 +1255,7 @@ function openProfile(first) {
     if (firstTime) track("login");
     scheduleSync();
   };
-  $("pOk").onclick = () => { save(); closeSheet(); if (first) openHelp(); };
+  $("pOk").onclick = () => { save(); closeSheet(); if (first) startTutorial(); };
   if ($("gSync")) $("gSync").onclick = async () => { save(); await doSync(); toast("已同步"); openProfile(false); };
   if ($("gUnlink")) $("gUnlink").onclick = async () => { await api.unlinkAccount().catch(() => {}); toast("已取消連結"); openProfile(false); };
   if ($("gBtn")) {
@@ -1370,6 +1370,7 @@ function openMenu() {
     <div class="menu-item setting"><span>移動鍵位置</span><span class="row"><button class="seg ${S.settings.joy === "left" ? "sel" : ""}" data-joy="left">左下</button><button class="seg ${S.settings.joy === "right" ? "sel" : ""}" data-joy="right">右下</button></span></div>
     <button class="menu-item" id="mRole">我的居民（名稱、衣服、帳戶）</button>
     <button class="menu-item" id="mFilter">篩選回報</button>
+    <button class="menu-item" id="mTut">新手教學</button>
     <button class="menu-item" id="mHelp">怎麼玩</button>
     <button class="menu-item" id="mIcons">圖示說明</button>
     <button class="menu-item" id="mPrivacy">隱私說明</button>
@@ -1388,6 +1389,7 @@ function openMenu() {
   $("mRole").onclick = () => openProfile(false);
   $("mFilter").onclick = openFilter;
   $("mHelp").onclick = openHelp;
+  $("mTut").onclick = () => { closeSheet(); startTutorial(); };
   $("mPrivacy").onclick = openPrivacy;
   $("mIcons").onclick = openIcons;
   $("mAbout").onclick = () => { openSheet(`<h2>資料來源</h2>
@@ -1730,6 +1732,16 @@ function openReportForm(draft) {
     if (at.getTime() > Date.now() + 5 * 60000) { $("rErr").textContent = "發生時間不能在未來"; return; }
     if (at.getTime() < Date.now() - 365 * 86400000) { $("rErr").textContent = "只能回報一年內的事"; return; }
     const ll = S.geo.toLatLon(d.x, d.y);
+    if (S.tut) {   // 新手教學：練習回報只放在這支手機的地圖上，不送出
+      const now = new Date().toISOString();
+      upsertReport({ cat: d.cat, at: at.toISOString(), freq: d.freq, lat: +ll.lat.toFixed(6), lon: +ll.lon.toFixed(6), road: a.road, lane: a.lane, alley: a.alley,
+        no: a.no, sub: a.sub, floor: a.floor, village: villageAt(d.x, d.y), id: "practice", practice: true, created: now, lastAt: now,
+        metoo: 0, watch: 0, called: 0, merged: 0, channels: [] });
+      S.draft = null;
+      closeSheet();
+      toast("練習回報（不會送出）", CAT[d.cat].color);
+      return;
+    }
     const body = { cat: d.cat, at: at.toISOString(), freq: d.freq, lat: +ll.lat.toFixed(6), lon: +ll.lon.toFixed(6),
       road: a.road, lane: a.lane, alley: a.alley, no: a.no, sub: a.sub, floor: a.floor, village: villageAt(d.x, d.y),
       lamp: d.cat === "light" ? d.lamp || "" : "", plate: d.cat === "parking" ? d.plate || "" : "" };
@@ -1822,7 +1834,7 @@ function evidenceHtml(c, r) {
   const shown = list.length ? `<div class="evlist">${list.map((e) => e.t === "photo"
     ? `<a href="https://drive.google.com/file/d/${encodeURIComponent(e.f)}/view" target="_blank" rel="noopener"><img src="https://drive.google.com/thumbnail?id=${encodeURIComponent(e.f)}&sz=w400" alt="照片" loading="lazy"></a>`
     : `<a class="evfile" href="https://drive.google.com/file/d/${encodeURIComponent(e.f)}/view" target="_blank" rel="noopener">${e.t === "audio" ? "▶ 錄音" : "▶ 影片"}</a>`).join("")}</div>` : "";
-  const up = api.isOnline() && !r.pending && !String(r.id).startsWith("tmp")
+  const up = api.isOnline() && !r.pending && !r.practice && !String(r.id).startsWith("tmp")
     ? `<button class="btn alt wide" id="dEvAdd">上傳照片／錄音／影片</button>
        <label class="check"><input type="checkbox" id="dEvFace">含人臉或車牌（只在陳情時提供，不公開）</label>
        <input type="file" id="dEvFile" class="hidden" accept="image/*,audio/*,video/*">
@@ -1835,7 +1847,7 @@ function evidenceHtml(c, r) {
 // 陳情資料：要先讓機關知道（陳情或報案拿到案件編號），我們才主動打電話給受理機關提供資料（寫進試算表，不寄信）
 const PETITION_ROLES = ["回報的居民", "里長", "里幹事", "機關承辦人"];
 function petitionHtml(r) {
-  if (String(r.id).startsWith("tmp")) return "";
+  if (String(r.id).startsWith("tmp") || r.practice) return "";
   return `<details class="more"><summary>提供陳情資料給機關</summary>
     <p>完整紀錄（時間、頻率、人次、通報紀錄）與證據原檔，<b>只提供給受理這件事的機關</b>。要先讓機關知道，我們才會主動聯絡機關。</p>
     <ol class="steps">
@@ -1941,6 +1953,7 @@ const channelText = (r) => {
 };
 
 function statusTag(r) {
+  if (r.practice) return '<span class="tag">練習</span>';
   const u = (isUnverified(r) ? '<span class="tag unv">未驗證</span>' : "") +
     (isReview(r) ? '<span class="tag unv" title="同一人短時間在附近回報多件，等其他人確認">待確認</span>' : "") +
     (isStale(r) ? '<span class="tag done">很久沒人回應</span>' : "");
@@ -1959,6 +1972,7 @@ const pendingVotes = new Set();
 function isMineOwn(r) { return api.myReports().some((m) => m.id === r.id && m.kind === "own"); }
 
 function openDetail(r) {
+  S.detailId = r.id;
   const c = CAT[r.cat];
   const freq = FREQ_OPTIONS.find((w) => w.id === r.freq)?.name || "";
   const v = reportVillage(r);
@@ -2230,6 +2244,97 @@ function celebrate(done, n) {
   setTimeout(() => el.remove(), 1600);
 }
 
+// ---------- 新手教學：一步一步帶著做一次練習回報（不送出，結束就刪掉）----------
+// tap：要點亮起來的地方才會往下；next：按提示框的按鈕往下；done：條件成立就往下
+const TUT_STEPS = [
+  { text: "歡迎來巡守！我們先一起做一次回報練習。<br>這次是練習，不會送出，結束後就會刪掉。", next: "開始" },
+  { target: () => $("btnReport"), text: "看到問題時，按「＋ 回報」。", tap: true },
+  { target: () => $("rCats")?.querySelector('[data-c="smoke"]'), text: "先選問題類別，這次選「二手菸」。", done: () => S.draft?.cat === "smoke" },
+  { target: () => $("rHere")?.parentElement, text: "位置：預設是你現在的位置，也可以按「在地圖上選」。", next: "下一步" },
+  { target: () => $("rAt")?.parentElement, text: "發生時間：預設是現在，可以改成你遇到的時間。", next: "下一步" },
+  { target: () => $("rFreq"), text: "頻率：多久發生一次？選一個。", tap: true },
+  { target: () => $("rSend"), text: "最後按「送出」。", tap: true },
+  { target: () => practiceRect(), text: "地圖上多了一個圓點，點它看看。", done: () => S.detailId === "practice" && !$("sheet").classList.contains("hidden") },
+  { target: () => $("dVotes"), text: "其他人遇到同樣的事，可以按「我也遇到」或「我已關注」。<br>打過 1999 或找過里長，按「我已通報」。<br>處理好了按「已改善」，5 個人按了就算解決。", next: "下一步" },
+  { text: "練習完成！練習回報已經刪掉了。<br>真的遇到問題時，就照這樣回報。<br>選單裡的「新手教學」可以再看一次。", next: "完成", enter: () => { removeReport("practice"); closeSheet(); } },
+];
+const TUT_KEY = "cw_tutorial_done";
+function practiceRect() {
+  const r = S.reports.find((o) => o.practice); if (!r) return null;
+  const s = S.r.toScreenV(S.r.view(S.cam), r.x, r.y), rad = 22;
+  return { left: s.x - rad, top: s.y - rad, width: rad * 2, height: rad * 2, round: true };
+}
+function startTutorial() {
+  endTutorial(false);
+  removeReport("practice");
+  S.filters.cats.add("smoke"); S.visDirty = true;
+  if (S.view !== "north") setView("north");
+  if (S.cam.scale < CLUSTER_SCALE * 1.5) setScale(1.4);
+  S.follow = true;
+  const el = document.createElement("div");
+  el.id = "tut";
+  el.innerHTML = `<div class="tut-hole"></div>${'<div class="tut-b"></div>'.repeat(4)}
+    <div class="tut-tip"><p id="tutText"></p><button class="btn" id="tutNext"></button></div>
+    <button class="tut-skip" id="tutSkip">略過教學</button>`;
+  document.body.appendChild(el);
+  S.tut = { i: -1, el };
+  $("tutSkip").onclick = () => endTutorial(true);
+  $("tutNext").onclick = () => tutGo(S.tut.i + 1);
+  // 點到亮起來的地方：讓原本的按鈕先動作，再往下一步
+  S.tut.onTap = (e) => {
+    const st = TUT_STEPS[S.tut?.i]; if (!st?.tap) return;
+    const t = st.target(); if (t instanceof Element && t.contains(e.target)) setTimeout(() => S.tut && tutGo(S.tut.i + 1), 0);
+  };
+  document.addEventListener("click", S.tut.onTap, true);
+  tutGo(0);
+  const tick = () => { if (!S.tut) return; tutLayout(); requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+}
+function tutGo(i) {
+  if (!S.tut) return;
+  if (i >= TUT_STEPS.length) return endTutorial(true);
+  S.tut.i = i;
+  const st = TUT_STEPS[i];
+  st.enter?.();
+  $("tutText").innerHTML = st.text;
+  $("tutNext").textContent = st.next || "";
+  $("tutNext").classList.toggle("hidden", !st.next);
+  S.tut.scrolled = false;
+}
+function tutLayout() {
+  const st = TUT_STEPS[S.tut.i], el = S.tut.el;
+  if (st.done && st.done()) return tutGo(S.tut.i + 1);
+  let t = st.target ? st.target() : null;
+  if (t instanceof Element) {
+    if (!S.tut.scrolled) { t.scrollIntoView?.({ block: "center" }); S.tut.scrolled = true; }
+    const b = t.getBoundingClientRect(); t = b.width ? { left: b.left, top: b.top, width: b.width, height: b.height } : null;
+  }
+  const W = innerWidth, H = innerHeight, pad = 6;
+  const hole = t ? { x: t.left - pad, y: t.top - pad, w: t.width + pad * 2, h: t.height + pad * 2 } : { x: W / 2, y: H / 2, w: 0, h: 0 };
+  const hs = el.querySelector(".tut-hole").style;
+  Object.assign(hs, { left: hole.x + "px", top: hole.y + "px", width: hole.w + "px", height: hole.h + "px", borderRadius: t?.round ? "50%" : "10px" });
+  // 四塊擋板圍住亮起來的地方；只有要點的步驟留洞給手指點
+  const open = t && (st.tap || st.done);
+  const bs = el.querySelectorAll(".tut-b");
+  const rects = open
+    ? [[0, 0, W, hole.y], [0, hole.y + hole.h, W, H], [0, hole.y, hole.x, hole.h], [hole.x + hole.w, hole.y, W, hole.h]]
+    : [[0, 0, W, H], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+  rects.forEach(([x, y, w, h], k) => Object.assign(bs[k].style, { left: x + "px", top: y + "px", width: Math.max(0, w) + "px", height: Math.max(0, h) + "px" }));
+  // 提示框放在亮處的另一邊
+  const tip = el.querySelector(".tut-tip");
+  const below = !t || hole.y + hole.h / 2 < H / 2;
+  tip.style.top = t ? (below ? Math.min(H - tip.offsetHeight - 70, hole.y + hole.h + 12) : Math.max(10, hole.y - tip.offsetHeight - 12)) + "px" : (H - tip.offsetHeight) / 2 + "px";
+}
+function endTutorial(finished) {
+  if (!S.tut) return;
+  document.removeEventListener("click", S.tut.onTap, true);
+  S.tut.el.remove();
+  S.tut = null;
+  removeReport("practice");
+  if (S.draft) S.draft = null;
+  if (finished) { localStorage.setItem(TUT_KEY, "1"); closeSheet(); }
+}
+
 // ---------- 隱私說明：誰看得到什麼 ----------
 function openPrivacy() {
   openSheet(`
@@ -2390,5 +2495,5 @@ async function devHooks() {
 window.__cw = S; // 方便除錯 / 測試
 window.__cwt = { unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
   visibleReports, villageAt, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
-  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
+  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, startTutorial, endTutorial, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
 init();
