@@ -1147,7 +1147,7 @@ function render(now) {
     } else if (isResolved(r)) {
       ctx.fillStyle = "rgba(253,230,138,0.85)"; ctx.strokeStyle = "#eab308"; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.arc(s.x, s.y, rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      if (S.cam.scale >= 0.7) {
+      if (S.cam.scale >= 0.7 && !r.noLabel) {
         ctx.font = `10px "Cubic11", sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "top";
         ctx.lineWidth = 3; ctx.strokeStyle = "rgba(255,255,255,0.8)"; ctx.strokeText("已改善", s.x, s.y + rad + 2);
         ctx.fillStyle = "rgba(146,64,14,0.85)"; ctx.fillText("已改善", s.x, s.y + rad + 2);
