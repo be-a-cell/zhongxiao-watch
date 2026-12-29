@@ -12,7 +12,9 @@ const LAYERS = ["roads", "buildings", "areas", "rails", "streams", "arcades", "p
 // 同一個圖徵在不同分塊裡共用一個 id（地標、標籤只在一個分塊）
 const fid = (l, k, o) => (o.i != null ? `${l}:${o.i}` : `${l}:${k}:${o.x},${o.y}`);
 export const VEC_SCALE = 0.55;     // 比這個大才畫街道圖（px/公尺）
-const OTHER_VIL_FILL = "rgba(248,250,252,0.55)";   // 其他里的淺色覆蓋
+const OTHER_VIL_FILL = "rgba(248,250,252,0.55)";
+// 夜景（燈泡按鈕）：暗色的衛星雲圖風格
+const NIGHT_AREA = { grass: "#13261c", park: "#132a1c", pitch: "#16301f", water: "#0f2440" };   // 其他里的淺色覆蓋
 const MAX_CHUNKS = 160;            // 最多留幾個分塊在記憶體
 
 // 地標圖示：重要地標（學校、醫療、愛心商店、警察、里辦）縮小地圖時也顯示
@@ -241,8 +243,16 @@ export class MapRenderer {
     if (vector) ctx.filter = "grayscale(1)";
     drawZ(z, false);
     ctx.filter = "none";
+    if (this.night) {   // 反相後染成深藍：亮的底變暗、文字變亮
+      ctx.save();
+      ctx.globalCompositeOperation = "difference"; ctx.fillStyle = "#fff";
+      ctx.fillRect(v.x0, v.y0, v.x1 - v.x0, v.y1 - v.y0);
+      ctx.globalCompositeOperation = "multiply"; ctx.fillStyle = "#4b5c94";
+      ctx.fillRect(v.x0, v.y0, v.x1 - v.x0, v.y1 - v.y0);
+      ctx.restore();
+    }
     if (vector) {
-      ctx.fillStyle = "rgba(239,236,227,0.72)";
+      ctx.fillStyle = this.night ? "rgba(8,13,30,0.72)" : "rgba(239,236,227,0.72)";
       ctx.fillRect(v.x0, v.y0, v.x1 - v.x0, v.y1 - v.y0);
     }
   }
@@ -251,6 +261,7 @@ export class MapRenderer {
     const { ctx } = this;
     const v = this.view(cam);
     const vector = v.s >= VEC_SCALE;
+    const N = this.night = Boolean(state.night);
     if (vector) {
       const keys = this.chunkKeysFor(v.x0, v.y0, v.x1, v.y1, 0);
       const now = performance.now();
@@ -258,7 +269,7 @@ export class MapRenderer {
     }
     const vis = (o) => !(o.bb[2] < v.x0 || o.bb[0] > v.x1 || o.bb[3] < v.y0 || o.bb[1] > v.y1);
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.fillStyle = "#efece3";
+    ctx.fillStyle = N ? "#0b1226" : "#efece3";
     ctx.fillRect(0, 0, this.w, this.h);
     {
       const d = this.dpr, a = v.s * v.cos, b = v.s * v.sin, o = this.toScreenV(v, 0, 0);
@@ -279,12 +290,12 @@ export class MapRenderer {
     if (vector) {
       // 面
       for (const a of this.map.areas) {
-        const c = AREA_COLOR[a.k];
+        const c = (N ? NIGHT_AREA : AREA_COLOR)[a.k];
         if (!c || !vis(a)) continue;
         ctx.fillStyle = c;
         path(a.pts, true); ctx.fill();
       }
-      ctx.strokeStyle = "#8cc0ea"; ctx.lineCap = "round"; ctx.lineJoin = "round";
+      ctx.strokeStyle = N ? "#1d3557" : "#8cc0ea"; ctx.lineCap = "round"; ctx.lineJoin = "round";
       for (const w of this.map.streams) { if (!vis(w)) continue; ctx.lineWidth = 3; path(w.pts); ctx.stroke(); }
 
       // 道路：先描邊再填色；縮小時小路不畫
@@ -292,14 +303,14 @@ export class MapRenderer {
         .sort((a, b) => (a.br || 0) - (b.br || 0) || a.w - b.w);
       for (const r of roads) {
         if (r.w < 3) continue;
-        ctx.strokeStyle = "#c9c0ae"; ctx.lineWidth = Math.max(r.w + 1.2, px * 2.5); path(r.pts); ctx.stroke();
+        ctx.strokeStyle = N ? "#0d1224" : "#c9c0ae"; ctx.lineWidth = Math.max(r.w + 1.2, px * 2.5); path(r.pts); ctx.stroke();
       }
       for (const r of roads) {
         if (r.w < 3) {
-          ctx.strokeStyle = "#cbbfa6"; ctx.lineWidth = Math.max(r.w * 0.6, px * 1.5);
+          ctx.strokeStyle = N ? "rgba(245,190,100,0.35)" : "#cbbfa6"; ctx.lineWidth = Math.max(r.w * 0.6, px * 1.5);
           ctx.setLineDash(r.k === "steps" ? [0.6, 0.6] : []);
         } else {
-          ctx.strokeStyle = ROAD_COLOR[r.k] || "#ffffff"; ctx.lineWidth = Math.max(r.w, px * 1.5); ctx.setLineDash([]);
+          ctx.strokeStyle = N ? (ROAD_COLOR[r.k] ? "#f2a93b" : "rgba(245,190,100,0.6)") : ROAD_COLOR[r.k] || "#ffffff"; ctx.lineWidth = Math.max(r.w, px * 1.5); ctx.setLineDash([]);
         }
         path(r.pts); ctx.stroke();
       }
@@ -320,13 +331,13 @@ export class MapRenderer {
       ctx.beginPath();
       ctx.rect(v.x0 - 50, v.y0 - 50, v.x1 - v.x0 + 100, v.y1 - v.y0 + 100);
       ringsPath(this.town);
-      ctx.fillStyle = "rgba(60,60,70,0.22)";
+      ctx.fillStyle = N ? "rgba(0,0,12,0.5)" : "rgba(60,60,70,0.22)";
       ctx.fill("evenodd");
       ctx.restore();
-      ctx.strokeStyle = "#475569"; ctx.lineWidth = px * 2.5; ctx.beginPath(); ringsPath(this.town); ctx.stroke();
+      ctx.strokeStyle = N ? "#8aa0e6" : "#475569"; ctx.lineWidth = px * 2.5; ctx.beginPath(); ringsPath(this.town); ctx.stroke();
     }
     let hl = null;
-    ctx.strokeStyle = "rgba(0,0,0,0.75)"; ctx.lineWidth = px * 1.8; ctx.setLineDash([px * 7, px * 4]);
+    ctx.strokeStyle = N ? "rgba(170,190,255,0.45)" : "rgba(0,0,0,0.75)"; ctx.lineWidth = px * 1.8; ctx.setLineDash([px * 7, px * 4]);
     for (const vg of this.villages) {
       if (vg.name === this.highlight) { hl = vg; continue; }
       if (!vis(vg)) continue;
@@ -336,7 +347,7 @@ export class MapRenderer {
 
     // 建物（平面；第一人稱的立體房屋由 app.js 另外畫在上層）
     if (vector && v.s >= 0.9) {
-      ctx.fillStyle = "#cdbfa8"; ctx.strokeStyle = "#a3957f"; ctx.lineWidth = px;
+      ctx.fillStyle = N ? "#161c30" : "#cdbfa8"; ctx.strokeStyle = N ? "rgba(255,190,90,0.3)" : "#a3957f"; ctx.lineWidth = px;
       for (const bd of this.map.buildings) {
         if (!vis(bd)) continue;
         path(bd.pts, true); ctx.fill(); ctx.stroke();
@@ -359,10 +370,10 @@ export class MapRenderer {
       ctx.beginPath();
       ctx.rect(v.x0 - 50, v.y0 - 50, v.x1 - v.x0 + 100, v.y1 - v.y0 + 100);
       ringsPath(hl.rings);
-      ctx.fillStyle = OTHER_VIL_FILL;
+      ctx.fillStyle = N ? "rgba(4,8,20,0.35)" : OTHER_VIL_FILL;
       ctx.fill("evenodd");
       ctx.restore();
-      ctx.strokeStyle = "#2563eb"; ctx.lineWidth = px * 3; ctx.setLineDash([px * 10, px * 6]);
+      ctx.strokeStyle = N ? "#60a5fa" : "#2563eb"; ctx.lineWidth = px * 3; ctx.setLineDash([px * 10, px * 6]);
       ctx.beginPath(); ringsPath(hl.rings); ctx.stroke(); ctx.setLineDash([]);
     }
 
@@ -382,8 +393,8 @@ export class MapRenderer {
         while (ang > Math.PI / 2) ang -= Math.PI;
         while (ang < -Math.PI / 2) ang += Math.PI;
         ctx.save(); ctx.translate(sx, sy); ctx.rotate(ang);
-        ctx.lineWidth = 3; ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.strokeText(l.n, 0, 0);
-        ctx.fillStyle = "#5b5345"; ctx.fillText(l.n, 0, 0);
+        ctx.lineWidth = 3; ctx.strokeStyle = N ? "rgba(5,10,25,0.85)" : "rgba(255,255,255,0.9)"; ctx.strokeText(l.n, 0, 0);
+        ctx.fillStyle = N ? "#d6d3cb" : "#5b5345"; ctx.fillText(l.n, 0, 0);
         ctx.restore();
       }
     }
@@ -395,8 +406,8 @@ export class MapRenderer {
         const { x: sx, y: sy } = this.toScreenV(v, vg.lx, vg.ly);
         if (sx < -40 || sx > this.w + 40 || sy < -20 || sy > this.h + 20) continue;
         if (v.s < 0.08 && vg.name !== this.highlight) continue;
-        ctx.lineWidth = 3; ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.strokeText(vg.name, sx, sy);
-        ctx.fillStyle = vg.name === this.highlight ? "#1d4ed8" : "#334155"; ctx.fillText(vg.name, sx, sy);
+        ctx.lineWidth = 3; ctx.strokeStyle = N ? "rgba(5,10,25,0.85)" : "rgba(255,255,255,0.9)"; ctx.strokeText(vg.name, sx, sy);
+        ctx.fillStyle = vg.name === this.highlight ? (N ? "#93c5fd" : "#1d4ed8") : N ? "#cbd5e1" : "#334155"; ctx.fillText(vg.name, sx, sy);
       }
     }
     // 地標圖示：一般地標先畫，重要地標畫在上面，里長辦公處與派出所最上面
@@ -410,8 +421,8 @@ export class MapRenderer {
       drawPoiIcon(ctx, p.k, sx, sy, st?.always ? (v.s < 0.6 ? 8 : 11) : key ? 9 : 7);
       if ((st?.always && (v.s >= 0.6 || p.pin)) || (key && v.s >= 2.6) || v.s >= 5) {
         ctx.textAlign = "left"; ctx.textBaseline = "middle";
-        ctx.lineWidth = 3; ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.strokeText(p.n, sx + 12, sy);
-        ctx.fillStyle = "#3f3a30"; ctx.fillText(p.n, sx + 12, sy);
+        ctx.lineWidth = 3; ctx.strokeStyle = N ? "rgba(5,10,25,0.85)" : "rgba(255,255,255,0.9)"; ctx.strokeText(p.n, sx + 12, sy);
+        ctx.fillStyle = N ? "#e5e7eb" : "#3f3a30"; ctx.fillText(p.n, sx + 12, sy);
       }
     }
     return v;

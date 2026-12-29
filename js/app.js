@@ -278,24 +278,36 @@ function visibleReports() {
   return S.vis;
 }
 
-// 縮小時把靠近的回報併成一個數字圈（每格約 40 像素）
-const CLUSTER_SCALE = 0.35;
+// 縮小時把靠近的回報併成一個數字圈：用地圖上的固定格子（移動視角不會變），縮到很小時每個里一個圈
+const CLUSTER_SCALE = 0.35, VIL_SCALE = 0.12;
+let vilByName = null;
 function clusters(V) {
-  const cell = 40, m = new Map();
+  const byVil = S.cam.scale < VIL_SCALE, m = new Map();
+  const cw = Math.pow(2, Math.round(Math.log2(40 / S.cam.scale)));   // 格子邊長（公尺）
+  if (byVil && !vilByName) vilByName = new Map((S.vilPolys || []).map((v) => [v.name, v]));
   for (const r of visibleReports()) {
-    const s = S.r.toScreenV(V, r.x, r.y);
-    if (s.x < -40 || s.y < -40 || s.x > S.r.w + 40 || s.y > S.r.h + 40) continue;
-    const k = Math.floor(s.x / cell) + "," + Math.floor(s.y / cell);
+    let k = "", ax, ay;
+    if (byVil) {
+      if (r._vil === undefined) r._vil = reportVillage(r);
+      const vg = vilByName.get(r._vil);
+      if (vg) { k = "v:" + vg.name; ax = vg.lx; ay = vg.ly; }
+    }
+    if (!k) k = Math.floor(r.x / cw) + "," + Math.floor(r.y / cw);
     let g = m.get(k);
-    if (!g) m.set(k, (g = { x: 0, y: 0, n: 0, wx: 0, wy: 0, cats: {}, alarm: 0, list: [] }));
-    g.x += s.x; g.y += s.y; g.wx += r.x; g.wy += r.y; g.n++; g.list.push(r);
+    if (!g) m.set(k, (g = { n: 0, wx: 0, wy: 0, ax, ay, cats: {}, alarm: 0, list: [] }));
+    g.wx += r.x; g.wy += r.y; g.n++; g.list.push(r);
     if (!isResolved(r)) g.cats[r.cat] = (g.cats[r.cat] || 0) + 1;
     if (isAlarm(r)) g.alarm++;
   }
-  return [...m.values()].map((g) => {
+  const out = [];
+  for (const g of m.values()) {
+    const wx = g.wx / g.n, wy = g.wy / g.n;
+    const s = S.r.toScreenV(V, g.ax ?? wx, g.ay ?? wy);
+    if (s.x < -40 || s.y < -40 || s.x > S.r.w + 40 || s.y > S.r.h + 40) continue;
     const top = Object.entries(g.cats).sort((a, b) => b[1] - a[1])[0];
-    return { ...g, x: g.x / g.n, y: g.y / g.n, wx: g.wx / g.n, wy: g.wy / g.n, color: g.alarm ? "#dc2626" : top ? CAT[top[0]].color : RES_COLOR, done: !g.alarm && !top };
-  });
+    out.push({ ...g, x: s.x, y: s.y, wx, wy, vil: g.ax !== undefined, color: g.alarm ? "#dc2626" : top ? CAT[top[0]].color : RES_COLOR, done: !g.alarm && !top });
+  }
+  return out;
 }
 
 function buildLegend() {
@@ -518,6 +530,8 @@ function bindInput() {
   $("btnPerks").onclick = () => openPerks();
   $("btnInbox").onclick = () => openInbox();
   $("btnMenu").onclick = openMenu;
+  $("btnLamp").onclick = () => setNight(!S.night);
+  try { if (localStorage.getItem(NIGHT_KEY)) setNight(true); } catch { /* ignore */ }
   $("btnView").onclick = () => {
     const i = VIEWS.findIndex((v) => v.id === S.view);
     const next = VIEWS[(i + 1) % VIEWS.length];
@@ -563,7 +577,7 @@ function onTap(sx, sy) {
   // 點到回報圓點或右上角的通報氣泡？（以未傾斜畫布座標比較）
   const p = unproject(sx, sy);
   const V = S.r.view(S.cam);
-  if (S.cam.scale < CLUSTER_SCALE) {   // 縮小時：點數字圈 → 放大到那裡
+  if (S.cam.scale < CLUSTER_SCALE && !S.night) {   // 縮小時：點數字圈 → 放大到那裡
     const g = clusters(V).find((q) => Math.hypot(q.x - p.x, q.y - p.y) < 20);
     if (g) {
       if (g.n === 1) return openDetail(g.list[0]);
@@ -573,7 +587,7 @@ function onTap(sx, sy) {
     }
   }
   let hit = null, hd = Infinity, bubble = false;
-  for (const r of S.cam.scale < CLUSTER_SCALE ? [] : visibleReports()) {
+  for (const r of S.cam.scale < CLUSTER_SCALE && !S.night ? [] : visibleReports()) {
     const s = S.r.toScreenV(V, r.x, r.y);
     const d = Math.hypot(s.x - p.x, s.y - p.y);
     if (d < Math.max(16, dotRadius(r) + 6) && d < hd) { hd = d; hit = r; bubble = false; }
@@ -761,6 +775,73 @@ function giveBless(n) {
   updateWho();
   scheduleSync();
 }
+// ---------- 夜景（燈泡按鈕） ----------
+let CLOUD = null;
+function cloudTex() {
+  if (CLOUD) return CLOUD;
+  const c = document.createElement("canvas"); c.width = c.height = 256;
+  const x = c.getContext("2d");
+  let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 70; i++) {
+    const px = rnd() * 256, py = rnd() * 256, r = 14 + rnd() * 46;
+    for (const ox of [-256, 0, 256]) for (const oy of [-256, 0, 256]) {   // 四邊接得起來
+      const g = x.createRadialGradient(px + ox, py + oy, 0, px + ox, py + oy, r);
+      g.addColorStop(0, "rgba(190,205,235,0.07)"); g.addColorStop(1, "rgba(190,205,235,0)");
+      x.fillStyle = g; x.fillRect(px + ox - r, py + oy - r, r * 2, r * 2);
+    }
+  }
+  return (CLOUD = c);
+}
+function drawClouds(ctx, t) {
+  const c = cloudTex(), k = 3, w = 256 * k;
+  const ox = -((t * 6) % w), oy = -((t * 1.5) % w);
+  ctx.save(); ctx.globalCompositeOperation = "screen";
+  for (let x = ox; x < S.r.w; x += w) for (let y = oy; y < S.r.h; y += w) ctx.drawImage(c, x, y, w, w);
+  ctx.restore();
+}
+const lampPhase = (r) => { let h = 0; const s = String(r.id || r.x); for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 997; return h / 997 * 6.283; };
+function drawLamps(ctx, V, t) {
+  const R = S.cam.scale < 0.2 ? 3 : 4.5, pts = [];
+  for (const r of visibleReports()) {
+    const s = S.r.toScreenV(V, r.x, r.y);
+    if (s.x < -20 || s.y < -20 || s.x > S.r.w + 20 || s.y > S.r.h + 20) continue;
+    pts.push([s.x, s.y, 0.6 + 0.4 * Math.sin(t * 2.2 + (r._ph ??= lampPhase(r)))]);
+  }
+  ctx.save(); ctx.globalCompositeOperation = "lighter";
+  for (const [x, y, tw] of pts) {
+    const g = ctx.createRadialGradient(x, y, 0, x, y, R * 2.6);
+    g.addColorStop(0, `rgba(255,225,130,${0.28 * tw})`); g.addColorStop(1, "rgba(253,224,71,0)");
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, R * 2.6, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalCompositeOperation = "source-over";
+  for (const [x, y, tw] of pts) {
+    ctx.fillStyle = `rgba(254,240,170,${0.7 + 0.3 * tw})`;
+    ctx.beginPath(); ctx.arc(x, y, R, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+}
+const NIGHT_KEY = "cw_night";
+function setNight(on) {
+  S.night = Boolean(on);
+  document.body.classList.toggle("night", S.night);
+  $("btnLamp").classList.toggle("on", S.night);
+  try { localStorage.setItem(NIGHT_KEY, S.night ? "1" : ""); } catch { /* ignore */ }
+}
+// 左下角比例尺
+let scaleKey = "";
+function updateScaleBar() {
+  const el = $("scaleBar"); if (!el) return;
+  const want = 70 / S.cam.scale;   // 大約 70 像素是幾公尺
+  const steps = [5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000];
+  const m = steps.find((v) => v >= want * 0.55) || 5000;
+  const px = Math.round(m * S.cam.scale);
+  const key = m + "," + px;
+  if (key === scaleKey) return;
+  scaleKey = key;
+  el.style.width = `${px}px`;
+  el.firstChild.textContent = m >= 1000 ? `${m / 1000} 公里` : `${m} 公尺`;
+}
+
 function drawHalo(ctx, x, y, t) {
   ctx.save();
   ctx.globalAlpha = 0.35 + 0.15 * Math.sin(t * 2);
@@ -997,7 +1078,7 @@ function render(now) {
   st.style.transformOrigin = `${ox}px ${oy}px`;
   st.style.transform = th ? `perspective(${P}px) rotateX(${(th * 180) / Math.PI}deg) scale(${k})` : "";
 
-  S.r.draw(S.cam, { tiltDeg: S.tiltDeg, arcade: S.arcade });
+  S.r.draw(S.cam, { tiltDeg: S.tiltDeg, arcade: S.arcade, night: S.night });
   $("needle").style.transform = `rotate(${S.cam.rot}rad)`;   // 指北針
   const ctx = S.r.ctx;
   const V = S.r.view(S.cam);
@@ -1038,10 +1119,13 @@ function render(now) {
     if (S.moveTarget.run) { ctx.beginPath(); ctx.arc(m.x, m.y, 11 + Math.sin(t * 6) * 2, 0, Math.PI * 2); ctx.stroke(); }
   }
 
+  updateScaleBar();
+  // 夜景：雲慢慢飄，每件回報都是一樣大的淡黃色小燈
+  if (S.night) { drawClouds(ctx, t); drawLamps(ctx, V, t); }
   // 縮小時：數字圈（顏色 = 最多的類別；有警報 = 紅色）
-  if (S.cam.scale < CLUSTER_SCALE) {
+  if (S.cam.scale < CLUSTER_SCALE && !S.night) {
     for (const g of clusters(V)) {
-      const rad = g.n === 1 ? 6 : 9 + Math.min(10, Math.log2(g.n) * 2.2);
+      const rad = g.n === 1 ? 6 : g.vil ? 8 + Math.min(6, Math.log2(g.n) * 1.4) : 9 + Math.min(10, Math.log2(g.n) * 2.2);
       ctx.fillStyle = g.color; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2.5;
       ctx.beginPath(); ctx.arc(g.x, g.y, rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       if (g.n > 1) {
@@ -1051,8 +1135,8 @@ function render(now) {
     }
   }
   // 回報圓點：已改善 = 灰色半透明；改善後又有人回報 = 警車燈；有人通報 = 右上角氣泡
-  if (S.cam.scale >= CLUSTER_SCALE) sizeDots(visibleReports(), V);
-  for (const r of S.cam.scale < CLUSTER_SCALE ? [] : visibleReports()) {
+  if (S.cam.scale >= CLUSTER_SCALE && !S.night) sizeDots(visibleReports(), V);
+  for (const r of S.cam.scale < CLUSTER_SCALE || S.night ? [] : visibleReports()) {
     const c = CAT[r.cat]; if (!c) continue;
     const s = sc(r.x, r.y);
     if (s.x < -30 || s.y < -30 || s.x > S.r.w + 30 || s.y > S.r.h + 30) continue;
@@ -3621,5 +3705,5 @@ async function devHooks() {
 window.__cw = S; // 方便除錯 / 測試
 window.__cwt = { openPerks, openPerk, openPerkForm, openPerkReport, loadPerks, perkFor, openCallGuide, openPet, touchPet, spawnPet, updatePets, dropPlayer, blockedAt, freeSpot, startRoute, stopRoute, planRoute, placeNpc, spawnNpcs, myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
   visibleReports, villageAt, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
-  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, openNews, openRoadmap, setLegendMin, openInbox, perkCountdown, checkPerkRemind, checkWatched, inboxDot, addNote, nextSettle, openInfoFix, spawnGod, giveBless, updateGod, startTutorial, endTutorial, openTutMenu, openFaq, faqItems, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
+  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, openNews, openRoadmap, setLegendMin, setNight, clusters, updateScaleBar, openInbox, perkCountdown, checkPerkRemind, checkWatched, inboxDot, addNote, nextSettle, openInfoFix, spawnGod, giveBless, updateGod, startTutorial, endTutorial, openTutMenu, openFaq, faqItems, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
 init();

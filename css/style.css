@@ -23,6 +23,7 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
 .hidden { display: none !important; }
 
 #viewport { position: fixed; inset: 0; overflow: hidden; perspective: none; background: linear-gradient(#a9cdee, #d6e6f4 45%, #efece3); }
+body.night #viewport { background: #0b1226; }
 #stage { position: absolute; left: 0; top: 0; width: 100%; height: 100%; will-change: transform; }
 #map { width: 100%; height: 100%; display: block; touch-action: none; }
 
@@ -144,8 +145,22 @@ select, input[type=datetime-local] { font: inherit; font-size: 15px; padding: 8p
 .addr input { width: 54px; font: inherit; font-size: 15px; padding: 7px 6px; border: 1px solid var(--line); border-radius: 8px; text-align: center; }
 #rAt { flex: 1; min-width: 0; }
 
+#btnLamp {
+  position: fixed; z-index: 5; right: 13px; top: calc(env(safe-area-inset-top) + 98px + var(--tk));
+  width: 40px; height: 40px; border-radius: 50%; border: 2px solid var(--ink); background: var(--paper);
+  font-size: 19px; line-height: 1; padding: 0; box-shadow: 0 2px 6px rgba(0,0,0,0.2); filter: grayscale(0.7);
+}
+#btnLamp.on { background: #1e2547; border-color: #fde68a; filter: none; box-shadow: 0 0 14px rgba(253,224,71,0.7); }
+#scaleBar {
+  position: fixed; z-index: 4; left: 12px; bottom: calc(env(safe-area-inset-bottom) + 84px); height: 7px;
+  border: 2px solid var(--ink); border-top: 0; pointer-events: none; transition: width 0.2s;
+}
+#scaleBar span { position: absolute; left: 0; bottom: 6px; font-size: 10px; white-space: nowrap; color: var(--ink);
+  text-shadow: 0 0 3px #fff, 0 0 3px #fff; }
+body.night #scaleBar { border-color: #e2e8f0; }
+body.night #scaleBar span { color: #e2e8f0; text-shadow: 0 0 3px #000, 0 0 3px #000; }
 #btnView {
-  position: fixed; z-index: 5; right: 10px; top: calc(env(safe-area-inset-top) + 98px + var(--tk));
+  position: fixed; z-index: 5; right: 10px; top: calc(env(safe-area-inset-top) + 146px + var(--tk));
   width: 46px; height: 46px; border-radius: 50%; border: 2px solid var(--ink); background: var(--paper);
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
   font-size: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.2); padding: 0;
