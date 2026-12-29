@@ -358,3 +358,6 @@ details.faq p { margin: 0 0 10px; line-height: 1.7; font-size: 15px; }
 details.faq .btn { margin-bottom: 10px; }
 .menu-item.faq-go { display: flex; justify-content: space-between; }
 .menu-item.faq-go span { color: #94a3b8; }
+
+.cg-prep { margin: 6px 0 0; font-size: 13px; color: #b45309; }
+div.tel { cursor: default; }

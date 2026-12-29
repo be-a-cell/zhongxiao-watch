@@ -3166,13 +3166,17 @@ function openFaq(q = "") {
 // ---------- 該打哪裡：110、派出所、上網檢舉、1999 ----------
 function openCallGuide() {
   const v = S.curVil || HOME_VILLAGE, st = policeFor(v, S.player.x, S.player.y)?.station;
-  const btn = (g) => g.tel ? telRow(g.title, g.tel)
-    : g.local === "police" && st ? telRow(st.n, st.tel)
-    : g.url ? `<a class="btn alt" href="${esc(g.url)}" target="_blank" rel="noopener">交通違規檢舉系統</a>` : "";
+  const row = (r) => r.local === "police" ? (st ? telRow(st.n, st.tel) : "")
+    : r.tel ? telRow(r.label, r.tel)
+    : r.sms ? `<a class="tel" href="sms:${esc(r.sms)}">${esc(r.label)}<b>${formatTel(r.sms)}</b></a>`
+    : r.fax ? `<div class="tel">${esc(r.label)}<b>${esc(r.fax)}</b></div>`
+    : r.url ? `<a class="btn alt" href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.label)}</a>`
+    : r.text ? `<p class="muted">${esc(r.text)}</p>` : "";
+  const ul = (a) => a?.length ? `<ul class="steps">${a.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : "";
   openSheet(`
     <h2>該打哪裡？</h2>
-    ${CALL_GUIDE.map((g) => `<h3>${esc(g.title)}</h3>
-      <ul class="steps">${g.items.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>${btn(g)}`).join("")}
+    <p class="muted">緊急、正在發生的事，先打 110。</p>
+    ${CALL_GUIDE.map((g) => `<h3>${esc(g.title)}</h3>${ul(g.when)}${g.prep ? `<p class="cg-prep">要知道</p>${ul(g.prep)}` : ""}${g.rows.map(row).join("")}`).join("")}
     <button class="btn wide alt" id="cgClose">關閉</button>`, true);
   $("cgClose").onclick = closeSheet;
 }
