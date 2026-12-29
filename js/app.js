@@ -2522,6 +2522,7 @@ function petitionHtml(r) {
       <input id="ptUse" maxlength="100" placeholder="想陳情、檢舉或澄清什麼">
       <label class="btn alt file">附證明照片（選填）<input type="file" id="ptFile" accept="image/*"></label>
       <img id="ptPrev" class="hidden" alt="">
+      <p class="muted">姓名、電話只用來向機關確認和聯絡你，不公開，處理完成一年內刪除。</p>
       <button class="btn alt wide" id="ptSend">送出申請</button>
     </div>
     <p class="muted">回報編號 ${esc(r.id)}</p></details>`;
@@ -3340,7 +3341,8 @@ function openPrivacy() {
     <h3>保存與刪除</h3>
     <ul class="steps">
       <li>自己的回報 24 小時內可以取消。</li>
-      <li>要刪除你的資料：用悄悄話告訴我們，附上畫面上方的玩家 ID。</li>
+      <li>結案滿一年：證據、車牌、陳情申請刪除，回報只留統計。悄悄話保存一年。</li>
+      <li>要查詢、更正或刪除你的資料：用悄悄話告訴我們，附上畫面上方的玩家 ID。</li>
     </ul>
     <p class="beta">目前是 Beta 測試版，規則可能還會調整，有變動會更新在這裡。</p>
     <p><a href="privacy.html" target="_blank" rel="noopener">完整隱私權政策</a></p>
