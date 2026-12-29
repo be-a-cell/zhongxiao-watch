@@ -2,6 +2,7 @@ import { APP_TITLE, CATEGORIES, FREQ_OPTIONS, ROLES, LOCAL_CONTACTS, NEAR_ALERT_
   HOME_VILLAGE, GOOGLE_CLIENT_ID, TICKER_NEWS, BODY_COLORS, SPONSOR_URL, SPONSOR_LINKS, EVIDENCE_GUIDE, EVIDENCE_MB } from "./config.js";
 import { MapRenderer, POI_STYLE, poiShown, drawPoiIcon, VEC_SCALE } from "./render.js";
 import { buildGraph, findPath, trimPath, pathLength } from "./route.js";
+import { PET_KINDS, PET_LINES, PET_NEAR_M, PET_MAX, PET_LIFE_S, petAnimal, petsLeft, drawPet } from "./pets.js";
 import { makeGeo, nearestArcade, polylineDist, pointInPoly, bbox, pointAlong, polyLength } from "./geo.js";
 import { drawSlime, drawBubble, roleIcon } from "./characters.js";
 import { DECOS, SLOT_NAME, toggleDeco, wornOf, addZeal, unlockDecos, needText, zealWord, warmWord, pickEvent, choose, needItem, eventsLeft, EVENT_DAILY } from "./life.js";
@@ -43,7 +44,7 @@ const S = {
   reports: [], filters: { cats: new Set(CATEGORIES.map((c) => c.id)), days: 30, showResolved: true, showStale: false },
   pick: null, picking: false, moveTarget: null, route: null,
   joy: { x: 0, y: 0 }, keys: new Set(),
-  npcs: [], bubble: null, alerted: new Set(), walkAcc: 0, fx: null, pins: [], curVil: "",
+  npcs: [], pets: [], bubble: null, alerted: new Set(), walkAcc: 0, fx: null, pins: [], curVil: "",
 };
 
 // Google Play 版（TWA）：從 App 開啟時網址帶 ?src=twa，或 referrer 是 android-app://
@@ -102,6 +103,7 @@ async function init() {
   await devHooks();
   buildLegend();
   bindInput();
+  bindDrop();
   bindLegend();
   startTicker();
   spawnNpcs();
@@ -591,6 +593,13 @@ function onTap(sx, sy) {
     S.bubble = { npc: n, text: n.gift ? "下次再來找我" : n.line(), until: performance.now() + 3200 };
   };
   if (use3d()) {
+    const hp = (S.tapPet3d || []).filter((q) => Math.hypot(q.x - sx, q.y - sy) < q.r).pop();
+    if (hp) return openPet(hp.pet);
+  } else for (const pet of S.pets) {
+    const s = S.r.toScreenV(V, pet.x, pet.y);
+    if (Math.hypot(s.x - p.x, s.y - (p.y + 8)) < 18) return openPet(pet);
+  }
+  if (use3d()) {
     const h = (S.tapNpc3d || []).filter((q) => Math.hypot(q.x - sx, q.y - sy) < 26).pop();
     if (h) return tapNpc(h.n);
   } else for (const n of S.npcs) {
@@ -753,7 +762,7 @@ function update(dt, now) {
       const dx = S.moveTarget.x - pl.x, dy = S.moveTarget.y - pl.y, d = Math.hypot(dx, dy);
       if (d < 1) S.moveTarget = null; else { vx = dx / d; vy = dy / d; }
     }
-    pl.running = Boolean(!screen && S.moveTarget?.run);
+    pl.running = screen ? S.keys.has("shift") : Boolean(S.moveTarget?.run);   // 方向鍵、搖桿按住 Shift 跑
     if (screen) {
       const c = Math.cos(S.cam.rot), s = Math.sin(S.cam.rot);
       vx = c * sx + s * sy; vy = -s * sx + c * sy;
@@ -762,7 +771,11 @@ function update(dt, now) {
     const spd = !screen && S.moveTarget?.spd ? S.moveTarget.spd : pl.running ? RUN_SPEED : WALK_SPEED;
     const left = S.moveTarget && !screen ? Math.hypot(S.moveTarget.x - pl.x, S.moveTarget.y - pl.y) : Infinity;
     const stepLen = Math.min(spd * dt, left);
-    pl.x += vx * stepLen; pl.y += vy * stepLen;
+    const nx = pl.x + vx * stepLen, ny = pl.y + vy * stepLen;
+    if (S.view !== "fp" || !blockedAt(nx, ny) || blockedAt(ox, oy)) { pl.x = nx; pl.y = ny; }
+    else if (!blockedAt(nx, oy)) pl.x = nx;          // 第一人稱：碰到牆就沿著牆滑
+    else if (!blockedAt(ox, ny)) pl.y = ny;
+    else S.moveTarget = null;
     const [w, h] = S.map.size;
     pl.x = Math.max(0, Math.min(w, pl.x)); pl.y = Math.max(0, Math.min(h, pl.y));
   }
@@ -820,6 +833,7 @@ function update(dt, now) {
   }
 
   updateNpcs(dt);
+  updatePets(dt, now);
   updateFlowers(now);
   if (S.follow) { S.cam.x += (pl.x - S.cam.x) * Math.min(1, dt * 5); S.cam.y += (pl.y - S.cam.y) * Math.min(1, dt * 5); }
 }
@@ -1027,6 +1041,22 @@ function render(now) {
     ctx.restore();
   }
 
+  // 路上的貓狗（第一人稱時畫在 draw3D）
+  if (!use3d() && S.cam.scale >= 0.5) for (const pet of S.pets) {
+    const q = sc(pet.x, pet.y);
+    if (q.x < -30 || q.y < -30 || q.x > S.r.w + 30 || q.y > S.r.h + 30) continue;
+    drawPet(ctx, pet, q.x, q.y, 1.25, t);
+    if (S.bubble && S.bubble.npc === pet) drawBubble(ctx, q.x, q.y - 12, S.bubble.text);
+  }
+  if (S.dropFx && now < S.dropFx.until) {   // 小人落地的灰塵圈
+    const e = 1 - (S.dropFx.until - now) / 700, q = sc(S.player.x, S.player.y);
+    if (e > 0.45) {
+      const f = (e - 0.45) / 0.55;
+      ctx.save(); ctx.globalAlpha = 1 - f; ctx.strokeStyle = "#a8a29e"; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.ellipse(q.x, q.y, 8 + f * 22, 3 + f * 7, 0, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+    }
+  }
+
   // 角色（依螢幕 y 排序）
   const actors = [...S.npcs.map((n) => ({ ...n, npc: n })), { ...S.player, head: roleOf().head, body: bodyColor(), me: true }]
     .map((a) => ({ a, s: sc(a.x, a.y) })).sort((p, q) => p.s.y - q.s.y);
@@ -1040,7 +1070,8 @@ function render(now) {
       ctx.beginPath(); ctx.arc(s.x, s.y, Math.min(S.gpsAcc * S.cam.scale, 160), 0, Math.PI * 2); ctx.fill();
     }
     if (!in3d) {   // 第一人稱時角色改畫成立體方塊（draw3D）
-      ctx.save(); ctx.translate(s.x, s.y); ctx.scale(1, lift);
+      const drop = a.me && S.dropFx && now < S.dropFx.until ? Math.max(0, 1 - (1 - (S.dropFx.until - now) / 700) / 0.45) : 0;
+      ctx.save(); ctx.translate(s.x, s.y - drop * drop * 70); ctx.scale(1, lift);
       drawSlime(ctx, 0, 0, { head: a.head, body: a.body, t: a.t, moving: a.moving, running: a.running, facing: a.facing,
         size: a.me ? 1.15 : 0.9, alpha: a.me ? 1 : 0.9, label: a.me ? S.profile?.name || "" : "", deco: a.me ? wornOf(S.progress) : null });
       if (a.npc && a.npc.gift && !a.npc.found) drawStar(ctx, 0, -34, 6, t);
@@ -1155,9 +1186,16 @@ function draw3D(t) {
     list.push({ pts, G, T, z: (G.reduce((a, q) => a + q[2], 0) / G.length), fog: Math.min(1, Math.max(0, my / (rh * 0.22))) });
   }
   // 角色（立體方塊）跟房子一起依遠近排序
-  S.tapNpc3d = [];
+  S.tapNpc3d = []; S.tapPet3d = [];
   if (use3d()) {
     const me = { ...S.player, head: roleOf().head, body: bodyColor(), me: true };
+    for (const pet of S.pets) {
+      const q = S.r.toScreenV(V, pet.x, pet.y);
+      if (q.x < -40 || q.x > rw + 40 || q.y < -10 || q.y > rh + 40) continue;
+      const z = p3(q.x, q.y, 0)[2];
+      if (z > zPlayer + 2) continue;
+      list.push({ pet, q, z, fog: Math.min(1, Math.max(0, q.y / (rh * 0.22))) });
+    }
     for (const a of [...S.npcs, me]) {
       if (!a.me && S.cam.scale < 0.5) continue;
       const q = S.r.toScreenV(V, a.x, a.y);
@@ -1176,6 +1214,14 @@ function draw3D(t) {
   const tops = [];
   for (const o of list) {
     ctx.globalAlpha = 0.25 + 0.75 * o.fog;
+    if (o.pet) {
+      const b = scr(p3(o.q.x, o.q.y, 0)), u = scr(p3(o.q.x, o.q.y, 20));
+      const s3 = Math.max(0.3, (b[1] - u[1]) / 20) * 0.95;
+      drawPet(ctx, o.pet, b[0], b[1], s3, t);
+      S.tapPet3d.push({ x: b[0], y: b[1] - 10 * s3, r: 16 * s3 + 8, pet: o.pet });
+      if (S.bubble && S.bubble.npc === o.pet) drawBubble(ctx, b[0], b[1] - 14 * s3, S.bubble.text);
+      continue;
+    }
     if (o.actor) {
       const a = o.actor;
       const top = drawActor3D(ctx, { q: o.q, dir: o.dir, p3, scr, head: a.head, body: a.body, t: a.t, moving: a.moving, running: a.running,
@@ -1284,6 +1330,7 @@ function showLevelUp(L) {
   if (navigator.vibrate) navigator.vibrate([40, 40, 40]);
 }
 function updateWho() {
+  drawDropIcon();
   const L = levelOf(S.progress?.points || 0, S.profile?.role);
   $("whoRole").textContent = S.profile ? `${S.profile.name || api.anonId()}・Lv${L.lv} ${L.name}・${roleOf().name}` : "";
   $("whoPts").textContent = S.profile ? `${S.progress.points} 經驗` : "";
@@ -1609,7 +1656,7 @@ function applyRef() {
 // ---------- 路上的小事件 ----------
 const EVENT_NEAR_M = 10;
 const canAutoEvent = (now) => S.profile && !S.tut && $("sheet").classList.contains("hidden") && now > (S.evCool || 0) && eventsLeft(S.progress) > 0;
-const ITEM_NAME = { cabbage: "大白菜", tomato: "番茄", potato: "地瓜", bamboo: "綠竹筍", luck: "100 元" };
+const ITEM_NAME = { snack: "寵物零食", cabbage: "大白菜", tomato: "番茄", potato: "地瓜", bamboo: "綠竹筍", luck: "100 元" };
 function openEvent(n) {
   const ev = n.event;
   if (!ev || !S.profile) return;
@@ -1740,6 +1787,167 @@ function openSponsor() {
     <p class="muted">由綠界處理付款</p>
     <button class="btn wide alt" id="spClose">關閉</button>`);
   $("spClose").onclick = closeSheet;
+}
+
+// ---------- 路上的貓狗 ----------
+function spawnPet(now) {
+  const P = S.player, roads = nearRoads(P.x, P.y, 160);
+  if (!roads.length) return;
+  for (let tries = 0; tries < 20; tries++) {
+    const road = roads[Math.floor(Math.random() * roads.length)], L = polyLength(road.pts);
+    const s = Math.random() * L, q = pointAlong(road.pts, s), d = Math.hypot(q.x - P.x, q.y - P.y);
+    if (d < 25 || d > 130) continue;
+    S.pets.push({ road, L, s, x: q.x, y: q.y, dir: Math.random() < 0.5 ? 1 : -1, speed: 0.6 + Math.random() * 0.5,
+      skin: Math.floor(Math.random() * PET_KINDS.length), state: "sit", pause: 2 + Math.random() * 3, face: 1, anim: null,
+      until: now + PET_LIFE_S * 1000 });
+    return;
+  }
+}
+function updatePets(dt, now) {
+  const P = S.player;
+  S.pets = S.pets.filter((p) => Math.hypot(p.x - P.x, p.y - P.y) < 350 && (now < p.until || p.anim));
+  if (!S.petNext) S.petNext = now + 15000;
+  if (now > S.petNext) { if (S.pets.length < PET_MAX) spawnPet(now); S.petNext = now + 45000 + Math.random() * 60000; }
+  const c = Math.cos(S.cam.rot), sn = Math.sin(S.cam.rot);
+  for (const p of S.pets) {
+    if (p.anim) {
+      if (now / 1000 - p.anim.t0 > p.anim.dur) { p.anim = null; p.state = "sit"; p.pause = 3; }
+      else { if (p.anim.type === "feed" && now / 1000 - p.anim.t0 > p.anim.dur * 0.6) p.state = "happy"; continue; }
+    }
+    if (p.pause > 0) { p.pause -= dt; if (p.state === "walk") p.state = "sit"; continue; }
+    p.state = "walk";
+    p.s += p.dir * p.speed * dt;
+    if (p.s < 2 || p.s > p.L - 2) { p.dir *= -1; p.s = Math.max(2, Math.min(p.L - 2, p.s)); p.pause = 2 + Math.random() * 4; }
+    else if (Math.random() < dt * 0.12) p.pause = 3 + Math.random() * 6;   // 走走停停，常常坐下來
+    const q = pointAlong(p.road.pts, p.s);
+    p.x = q.x; p.y = q.y;
+    const vx = q.dx * p.dir, vy = q.dy * p.dir;
+    p.face = c * vx - sn * vy >= 0 ? 1 : -1;
+  }
+}
+function openPet(pet) {
+  const k = PET_KINDS[pet.skin], cat = k.kind === "cat", now = performance.now();
+  const d = Math.hypot(pet.x - S.player.x, pet.y - S.player.y);
+  const line = () => PET_LINES[k.kind][Math.floor(Math.random() * PET_LINES[k.kind].length)];
+  if (d > PET_NEAR_M) {
+    S.bubble = { npc: pet, text: line(), until: now + 2500 };
+    return toast(`走近一點才摸得到（約 ${Math.round(d)} 公尺）`);
+  }
+  pet.pause = Math.max(pet.pause, 8); pet.state = "sit";
+  pet.face = (S.player.x - pet.x) * Math.cos(S.cam.rot) - (S.player.y - pet.y) * Math.sin(S.cam.rot) >= 0 ? 1 : -1;
+  const snack = S.progress.items?.snack || 0;
+  openSheet(`
+    <h2>${cat ? "🐱" : "🐶"} 一隻${esc(k.name)}</h2>
+    <p class="ev-line">${cat ? "牠在路邊瞇著眼睛，看起來不怕人。" : "牠搖著尾巴走過來，好像在等你。"}</p>
+    <div class="ev-opts">
+      <button class="btn wide" id="ptPet">摸摸牠</button>
+      <button class="btn wide" id="ptFeed" ${snack ? "" : "disabled"}>餵牠吃零食<small>（${snack ? `用掉寵物零食，還有 ${snack} 份` : "背包沒有寵物零食"}）</small></button>
+      <button class="btn wide alt" id="ptBye">揮揮手</button>
+    </div>
+    ${petsLeft(S.progress) ? "" : `<p class="muted">今天摸貓狗的經驗已滿</p>`}`);
+  $("ptPet").onclick = () => touchPet(pet, "pet");
+  $("ptFeed").onclick = () => touchPet(pet, "feed");
+  $("ptBye").onclick = () => { closeSheet(); S.bubble = { npc: pet, text: line(), until: performance.now() + 2200 }; };
+}
+function touchPet(pet, how) {
+  const k = PET_KINDS[pet.skin], cat = k.kind === "cat";
+  const before = levelOf(S.progress.points, S.profile?.role).lv;
+  const r = petAnimal(S.progress, how);
+  if (!r) return;
+  closeSheet();
+  const now = performance.now(), dur = how === "feed" ? 3.2 : 2.2;
+  pet.anim = { type: how, t0: now / 1000, dur };
+  pet.state = how === "feed" ? "eat" : "happy";
+  pet.until = Math.max(pet.until, now + 60000);
+  S.bubble = { npc: pet, text: how === "feed" ? (cat ? "（吃得好香）" : "（狼吞虎嚥）") : cat ? "呼嚕呼嚕～" : "汪！", until: now + dur * 1000 };
+  saveProgress(S.progress); scheduleSync();
+  setTimeout(() => {
+    const gains = [r.exp ? `+${r.exp} 經驗` : "", r.warm ? `暖心 +${r.warm}` : ""].filter(Boolean).join("・");
+    toast(`${cat ? "🐱" : "🐶"} ${k.name}很開心${gains ? `（${gains}）` : ""}`, "#e11d48");
+    const L = levelOf(S.progress.points, S.profile?.role);
+    if (L.lv > before) showLevelUp(L);
+    updateWho();
+    showUnlocked(unlockDecos(S.progress));
+  }, dur * 1000);
+}
+
+// ---------- 把小人拖到地圖上：角色直接出現在那裡 ----------
+function blockedAt(x, y) {
+  const g = bGrid(), cell = g.cells.get(Math.floor(x / 40) + "," + Math.floor(y / 40));
+  if (!cell) return false;
+  for (const b of cell) {
+    if (x < b.bb[0] || x > b.bb[2] || y < b.bb[1] || y > b.bb[3] || !pointInPoly(x, y, b.pts)) continue;
+    // 騎樓下可以走
+    return !S.map.arcades.some((a) => a.bb && x >= a.bb[0] && x <= a.bb[2] && y >= a.bb[1] && y <= a.bb[3] && pointInPoly(x, y, a.pts));
+  }
+  return false;
+}
+function bGrid() {
+  if (S.bGrid && S.bGrid.v === S.r.version) return S.bGrid;
+  const cells = new Map();
+  for (const b of S.map.buildings) {
+    if (!b.bb) continue;
+    for (let i = Math.floor(b.bb[0] / 40); i <= Math.floor(b.bb[2] / 40); i++) {
+      for (let j = Math.floor(b.bb[1] / 40); j <= Math.floor(b.bb[3] / 40); j++) {
+        const k = i + "," + j; if (!cells.has(k)) cells.set(k, []); cells.get(k).push(b);
+      }
+    }
+  }
+  return (S.bGrid = { v: S.r.version, cells });
+}
+// 房子裡面放不下：往外找最近的空地
+function freeSpot(x, y) {
+  if (!blockedAt(x, y)) return { x, y };
+  for (let r = 2; r <= 60; r += 2) {
+    for (let a = 0; a < 16; a++) {
+      const q = { x: x + Math.cos((a / 16) * Math.PI * 2) * r, y: y + Math.sin((a / 16) * Math.PI * 2) * r };
+      if (!blockedAt(q.x, q.y)) return q;
+    }
+  }
+  return { x, y };
+}
+function dropPlayer(sx, sy) {
+  const w = screenToWorld(sx, sy);
+  const [W, H] = S.map.size;
+  const q = freeSpot(Math.max(0, Math.min(W, w.x)), Math.max(0, Math.min(H, w.y)));
+  if (S.mode === "gps") { setMode("walk"); toast("已切換為步行模式"); }
+  S.player.x = q.x; S.player.y = q.y;
+  S.moveTarget = null; S.follow = true;
+  S.cam.x = q.x; S.cam.y = q.y;
+  S.dropFx = { until: performance.now() + 700 };
+  if (S.route) planRoute();
+}
+function bindDrop() {
+  const btn = $("btnDrop"); if (!btn) return;
+  drawDropIcon();
+  let ghost = null, x0 = 0, y0 = 0;
+  const end = (e, ok) => {
+    if (!ghost) return;
+    const moved = Math.hypot(e.clientX - x0, e.clientY - y0) > 24;
+    ghost.remove(); ghost = null;
+    const bar = $("bottombar").getBoundingClientRect();
+    if (!ok) return;
+    if (!moved) return toast("按住小人，拖到地圖上放開");
+    if (e.clientY < bar.top + 6) dropPlayer(e.clientX, e.clientY);
+  };
+  btn.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    try { btn.setPointerCapture(e.pointerId); } catch { /* 合成事件 */ }
+    x0 = e.clientX; y0 = e.clientY;
+    ghost = document.createElement("canvas");
+    ghost.width = 56; ghost.height = 64; ghost.id = "dropGhost";
+    drawSlime(ghost.getContext("2d"), 28, 58, { head: roleOf().head, body: bodyColor(), size: 1.9, deco: wornOf(S.progress), t: 0.3 });
+    document.body.appendChild(ghost);
+    ghost.style.left = e.clientX + "px"; ghost.style.top = e.clientY + "px";
+  });
+  btn.addEventListener("pointermove", (e) => { if (ghost) { ghost.style.left = e.clientX + "px"; ghost.style.top = e.clientY + "px"; } });
+  btn.addEventListener("pointerup", (e) => end(e, true));
+  btn.addEventListener("pointercancel", (e) => end(e, false));
+}
+function drawDropIcon() {
+  const c = $("dropAv"); if (!c) return;
+  const ctx = c.getContext("2d"); ctx.clearRect(0, 0, c.width, c.height);
+  drawSlime(ctx, c.width / 2, c.height - 4, { head: roleOf().head, body: bodyColor(), size: 1.25, deco: wornOf(S.progress), t: 0.3 });
 }
 
 // ---------- 路線指引：沿著道路走 ----------
@@ -2827,7 +3035,7 @@ async function devHooks() {
 }
 
 window.__cw = S; // 方便除錯 / 測試
-window.__cwt = { startRoute, stopRoute, planRoute, placeNpc, spawnNpcs, myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
+window.__cwt = { openPet, touchPet, spawnPet, updatePets, dropPlayer, blockedAt, freeSpot, startRoute, stopRoute, planRoute, placeNpc, spawnNpcs, myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
   visibleReports, villageAt, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
   policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, startTutorial, endTutorial, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
 init();

@@ -300,3 +300,8 @@ ul.plates li b { font-family: ui-monospace, monospace; letter-spacing: 1px; }
 #routeDist { font-size: 12px; opacity: 0.85; }
 #routeX { flex: none; width: 30px; height: 30px; border: 0; border-radius: 50%; background: rgba(255,255,255,0.2); color: #fff; font-size: 15px; }
 body.routing #arcadeBanner, body.routing #pickHint { top: calc(env(safe-area-inset-top) + 146px + var(--tk)); }
+
+/* 拖到地圖上的小人 */
+.drop-btn { display: flex; align-items: center; justify-content: center; padding: 0; touch-action: none; }
+.drop-btn canvas { width: 32px; height: 35px; pointer-events: none; }
+#dropGhost { position: fixed; z-index: 20; width: 56px; height: 64px; transform: translate(-50%, -92%); pointer-events: none; filter: drop-shadow(0 6px 4px rgba(0,0,0,0.3)); }

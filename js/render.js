@@ -12,6 +12,7 @@ const LAYERS = ["roads", "buildings", "areas", "rails", "streams", "arcades", "p
 // 同一個圖徵在不同分塊裡共用一個 id（地標、標籤只在一個分塊）
 const fid = (l, k, o) => (o.i != null ? `${l}:${o.i}` : `${l}:${k}:${o.x},${o.y}`);
 export const VEC_SCALE = 0.55;     // 比這個大才畫街道圖（px/公尺）
+const OTHER_VIL_FILL = "rgba(248,250,252,0.55)";   // 其他里的淺色覆蓋
 const MAX_CHUNKS = 160;            // 最多留幾個分塊在記憶體
 
 // 地標圖示：重要地標（學校、醫療、愛心商店、警察、里辦）縮小地圖時也顯示
@@ -335,10 +336,6 @@ export class MapRenderer {
       if (!vis(vg)) continue;
       ctx.beginPath(); ringsPath(vg.rings); ctx.stroke();
     }
-    if (hl) {
-      ctx.strokeStyle = "#2563eb"; ctx.lineWidth = px * 3; ctx.setLineDash([px * 10, px * 6]);
-      ctx.beginPath(); ringsPath(hl.rings); ctx.stroke();
-    }
     ctx.setLineDash([]);
 
     // 建物（平面；第一人稱的立體房屋由 app.js 另外畫在上層）
@@ -358,6 +355,19 @@ export class MapRenderer {
         path(a.pts, true); ctx.fill(); ctx.stroke();
       }
       ctx.setLineDash([]);
+    }
+
+    // 所在的里以外：蓋一層淺色（在地標、回報底下，不會擋到）
+    if (hl) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(v.x0 - 50, v.y0 - 50, v.x1 - v.x0 + 100, v.y1 - v.y0 + 100);
+      ringsPath(hl.rings);
+      ctx.fillStyle = OTHER_VIL_FILL;
+      ctx.fill("evenodd");
+      ctx.restore();
+      ctx.strokeStyle = "#2563eb"; ctx.lineWidth = px * 3; ctx.setLineDash([px * 10, px * 6]);
+      ctx.beginPath(); ringsPath(hl.rings); ctx.stroke(); ctx.setLineDash([]);
     }
 
     // 文字（固定螢幕大小）

@@ -12,6 +12,7 @@ export const GIFTS = [
   { id: "potato", name: "地瓜", icon: "🍠", exp: 3, w: 3, line: "剛烤好的地瓜，小心燙" },
   { id: "bamboo", name: "綠竹筍", icon: "🎋", exp: 4, w: 2, line: "汐止的綠竹筍，煮湯很好喝" },
   { id: "top", name: "戰鬥陀螺", icon: "🌀", exp: 5, w: 2, line: "我小時候的戰鬥陀螺，送你" },
+  { id: "snack", name: "寵物零食", icon: "🦴", exp: 3, w: 3, line: "家裡貓狗吃的零食，路上遇到可以餵牠們" },
   { id: "flower", name: "一朵小花", icon: "🌼", exp: 3, w: 2, line: "路邊開的，送你一朵" },
   { id: "luck", name: "撿到 100 元", icon: "💰", exp: 5, w: 1, luck: true, line: "地上有 100 元！今天幸運一整天" },
   // 裝飾：收到會自動戴上（那個位置空著的話），背包裡可以換
