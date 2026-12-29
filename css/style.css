@@ -361,3 +361,7 @@ details.faq .btn { margin-bottom: 10px; }
 
 .cg-prep { margin: 6px 0 0; font-size: 13px; color: #b45309; }
 div.tel { cursor: default; }
+
+.bag-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 10px 0 8px; }
+.bag-tabs .seg { padding: 8px 4px; font-size: 15px; }
+.deco-grid { display: flex; flex-wrap: wrap; gap: 6px; min-height: 44px; }

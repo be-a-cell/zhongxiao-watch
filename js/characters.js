@@ -62,6 +62,38 @@ export function drawDecos(ctx, worn, facing = "down", size = 1, t = 0) {
   ctx.save();
   ctx.lineWidth = 1; ctx.strokeStyle = "rgba(0,0,0,0.55)";
   const side = facing === "left" ? -1 : 1;   // 手在哪一邊
+  // 褲子、衣服、鞋子畫在身體上（身體 = x：-bw/2～bw/2，y：-bw～0）
+  const L = -bw / 2, ink = "rgba(0,0,0,0.45)";
+  const box = (x, y, w, h, c) => { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); ctx.strokeStyle = ink; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1); };
+  if (worn.pants === "jeans") { box(L, -bw * 0.36, bw, bw * 0.36, "#2563eb"); ctx.fillStyle = "#1e3a8a"; ctx.fillRect(-0.5 * s, -bw * 0.2, 1 * s, bw * 0.2); }
+  else if (worn.pants === "shorts") box(L, -bw * 0.36, bw, bw * 0.2, "#b45309");
+  else if (worn.pants === "track") { box(L, -bw * 0.36, bw, bw * 0.36, "#1f2937"); ctx.fillStyle = "#f8fafc"; ctx.fillRect(L + 1, -bw * 0.34, 1.2 * s, bw * 0.34); ctx.fillRect(-L - 1 - 1.2 * s, -bw * 0.34, 1.2 * s, bw * 0.34); }
+  if (worn.top === "vest") {
+    box(L, -bw, bw, bw * 0.64, "#f97316");
+    ctx.fillStyle = "#e5e7eb"; ctx.fillRect(L + 0.5, -bw * 0.74, bw - 1, 1.6 * s); ctx.fillRect(L + 0.5, -bw * 0.54, bw - 1, 1.6 * s);
+  } else if (worn.top === "stripe") {
+    ctx.fillStyle = "rgba(255,255,255,0.88)";
+    for (let k = 0; k < 3; k++) ctx.fillRect(L + 0.5, -bw + (2 + k * 3.2) * s, bw - 1, 1.4 * s);
+  } else if (worn.top === "jacket") {
+    box(L, -bw, bw, bw * 0.66, "#15803d");
+    ctx.fillStyle = "#14532d"; ctx.fillRect(-0.6 * s, -bw, 1.2 * s, bw * 0.66);
+    ctx.fillStyle = "#bbf7d0"; ctx.beginPath(); ctx.moveTo(-3 * s, -bw); ctx.lineTo(0, -bw + 3 * s); ctx.lineTo(3 * s, -bw); ctx.fill();
+  }
+  if (worn.shoes) {
+    const c = { sneaker: "#f8fafc", boots: "#facc15", slipper: "#3b82f6" }[worn.shoes], h = { sneaker: 2.6, boots: 4, slipper: 1.4 }[worn.shoes] * s, w = bw * 0.42;
+    if (c) { box(L - 0.5 * s, -h, w, h, c); box(-L + 0.5 * s - w, -h, w, h, c); }
+  }
+  // 土地公：官帽、白鬍子（只有土地公戴）
+  if (worn.face === "beard" && facing !== "up") {
+    ctx.fillStyle = "#f8fafc"; ctx.strokeStyle = ink;
+    ctx.beginPath(); ctx.moveTo(-hw * 0.42, -bw - hw * 0.22); ctx.lineTo(hw * 0.42, -bw - hw * 0.22); ctx.lineTo(0, -bw + 4 * s); ctx.closePath(); ctx.fill(); ctx.stroke();
+  }
+  if (worn.head === "guanmao") {
+    ctx.fillStyle = "#111827";
+    ctx.beginPath(); ctx.roundRect(-hw * 0.5, top - 5 * s, hw, 5.5 * s, [2.5 * s, 2.5 * s, 0, 0]); ctx.fill();
+    ctx.fillRect(-hw * 0.5 - 5 * s, top - 3 * s, 5 * s, 1.4 * s); ctx.fillRect(hw * 0.5, top - 3 * s, 5 * s, 1.4 * s);
+    ctx.fillStyle = "#facc15"; ctx.fillRect(-1 * s, top - 3.5 * s, 2 * s, 2 * s);
+  }
   if (worn.hand) {
     const hx = side * (bw / 2 + 2 * s), hy = -bw * 0.45;
     if (worn.hand === "flower") {

@@ -93,7 +93,7 @@ export function drawActor3D(ctx, { q, dir, p3, scr, head, body, t = 0, moving = 
     }
   }
   const top = scr(p3(q.x, q.y, h + bh + hh));
-  if (deco && (deco.head || deco.face || deco.hand)) {   // 裝飾：照 2D 的畫法，縮放到立體角色的高度
+  if (deco && Object.values(deco).some(Boolean)) {   // 裝飾：照 2D 的畫法，縮放到立體角色的高度
     const foot = scr(p3(q.x, q.y, h)), k = Math.max(0.05, (foot[1] - top[1]) / (bh + hh));
     const fr = parts[1].box.sides.find((s) => s.front), bk = parts[1].box.sides[2];
     ctx.save(); ctx.translate(foot[0], foot[1]); ctx.scale(k, k);

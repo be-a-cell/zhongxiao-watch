@@ -1,7 +1,7 @@
 // 居民生活：裝飾（送禮的居民會給）、路上的小事件（2～3 個選項）、積極度與暖心值。
 // 都存在本機進度裡（跟經驗一起同步）。
 
-// 裝飾：slot = head（頭上）、face（臉上）、hand（手上），同一個位置一次戴一個
+// 裝飾：slot = head（頭）、face（臉）、hand（手）、top（衣服）、pants（褲子）、shoes（鞋子），同一個位置一次一件
 export const DECOS = [
   { id: "cowboy", name: "牛仔帽", slot: "head", icon: "🤠" },
   { id: "straw", name: "草帽", slot: "head", icon: "👒" },
@@ -10,6 +10,15 @@ export const DECOS = [
   { id: "flower", name: "手上的小花", slot: "hand", icon: "🌼" },
   { id: "balloon", name: "氣球", slot: "hand", icon: "🎈" },
   { id: "flag", name: "小旗子", slot: "hand", icon: "🚩" },
+  { id: "vest", name: "巡守反光背心", slot: "top", icon: "🦺" },
+  { id: "stripe", name: "條紋衫", slot: "top", icon: "👕" },
+  { id: "jacket", name: "綠外套", slot: "top", icon: "🧥" },
+  { id: "jeans", name: "牛仔褲", slot: "pants", icon: "👖" },
+  { id: "shorts", name: "短褲", slot: "pants", icon: "🩳" },
+  { id: "track", name: "運動褲", slot: "pants", icon: "🏃" },
+  { id: "sneaker", name: "白球鞋", slot: "shoes", icon: "👟" },
+  { id: "boots", name: "雨鞋", slot: "shoes", icon: "🥾" },
+  { id: "slipper", name: "藍白拖", slot: "shoes", icon: "🩴" },
   // 積極度、暖心值到了就拿到
   { id: "heart", name: "愛心髮夾", slot: "head", icon: "💗", need: { warm: 15 } },
   { id: "wreath", name: "花圈", slot: "head", icon: "🌸", need: { warm: 50 } },
@@ -28,7 +37,8 @@ export function unlockDecos(p) {
   return got;
 }
 export const DECO = Object.fromEntries(DECOS.map((d) => [d.id, d]));
-export const SLOT_NAME = { head: "頭上", face: "臉上", hand: "手上" };
+export const SLOTS = ["head", "face", "hand", "top", "pants", "shoes"];   // 之後的寵物也放在背包分頁
+export const SLOT_NAME = { head: "頭", face: "臉", hand: "手", top: "衣服", pants: "褲子", shoes: "鞋子" };
 
 const ensure = (p) => {
   p.deco = p.deco || { owned: [] };
@@ -55,8 +65,26 @@ export function toggleDeco(p, id) {
   if (!d || !p.deco.owned.includes(id)) return;
   p.deco[d.slot] = p.deco[d.slot] === id ? "" : id;
 }
-// 目前戴著的：{ head, face, hand }
-export const wornOf = (p) => ({ head: p?.deco?.head || "", face: p?.deco?.face || "", hand: p?.deco?.hand || "" });
+// 目前穿戴的：{ head, face, hand, top, pants, shoes }
+export const wornOf = (p) => Object.fromEntries(SLOTS.map((k) => [k, p?.deco?.[k] || ""]));
+
+// 土地公的祝福：每天最多一次。財運 = 送禮的居民經驗加倍（同撿到 100 元的幸運日）；健康 = 走路跑步比較快
+export const BLESSINGS = [
+  { id: "wealth", name: "財運++", icon: "💰", line: "保佑你財運亨通，今天好事連連", desc: "找到送禮的居民經驗加倍" },
+  { id: "health", name: "健康++", icon: "💪", line: "保佑你身體健康，走路有力", desc: "走路、跑步比較快" },
+];
+export const BLESS_EXP = 5;
+export const HEALTH_SPEED = 1.25;
+export const blessOf = (p, day) => p?.bless?.day === day ? BLESSINGS.find((b) => b.id === p.bless.id) || null : null;
+export function bless(p, day, rand = Math.random) {
+  ensure(p);
+  if (blessOf(p, day)) return null;
+  const b = BLESSINGS[Math.floor(rand() * BLESSINGS.length)];
+  p.bless = { day, id: b.id };
+  if (b.id === "wealth") p.luck = day;
+  p.points = (+p.points || 0) + BLESS_EXP;
+  return b;
+}
 
 // 積極度：回報、通報、改善、平安回報、確認、遇到事件時主動處理
 export const ZEAL_EVENTS = { report: 2, call: 2, resolve: 2, safe: 1, confirm: 1, perk: 2, perkReport: 1 };

@@ -5,7 +5,7 @@ import { buildGraph, findPath, trimPath, pathLength } from "./route.js";
 import { PET_KINDS, PET_LINES, PET_NEAR_M, PET_MAX, PET_LIFE_S, petAnimal, petsLeft, drawPet } from "./pets.js";
 import { makeGeo, nearestArcade, polylineDist, pointInPoly, bbox, pointAlong, polyLength } from "./geo.js";
 import { drawSlime, drawBubble, roleIcon } from "./characters.js";
-import { DECOS, SLOT_NAME, toggleDeco, wornOf, addZeal, unlockDecos, needText, zealWord, warmWord, pickEvent, choose, needItem, eventsLeft, EVENT_DAILY } from "./life.js";
+import { DECOS, SLOTS, SLOT_NAME, BLESS_EXP, HEALTH_SPEED, bless, blessOf, toggleDeco, wornOf, addZeal, unlockDecos, needText, zealWord, warmWord, pickEvent, choose, needItem, eventsLeft, EVENT_DAILY } from "./life.js";
 import * as api from "./api.js";
 import { parseHours, hoursText, isOpenNow } from "./hours.js";
 import { loadProgress, saveProgress, missionsFor, record, levelOf, levelsFor, POINTS, today } from "./missions.js";
@@ -586,6 +586,12 @@ function onTap(sx, sy) {
     return openPoi(poi);
   }
   const tapNpc = (n) => {
+    if (n.god) {
+      const d = Math.hypot(n.x - S.player.x, n.y - S.player.y);
+      if (d < GOD_NEAR_M * 2) return giveBless(n);
+      S.bubble = { npc: n, text: n.blessed ? "平平安安" : "孩子，過來一下", until: performance.now() + 3200 };
+      return;
+    }
     if (n.event) return openEvent(n);
     if (n.gift && !n.found) {
       const d = Math.hypot(n.x - S.player.x, n.y - S.player.y);
@@ -695,6 +701,59 @@ function giveGift(n) {
   updateWho();
   scheduleSync();
 }
+// ---------- 土地公：走到廟附近，有機會遇到，給一個祝福（每天一次）----------
+const GOD_TEMPLE_M = 80, GOD_NEAR_M = 10, GOD_CHANCE = 0.5;
+const GOD_LOOK = { head: "#fde7c4", body: "#b91c1c", deco: { head: "guanmao", face: "beard" } };
+S.godTried = new Set();
+function spawnGod(poi) {
+  const dx = S.player.x - poi.x, dy = S.player.y - poi.y, d = Math.hypot(dx, dy) || 1, off = Math.min(8, d * 0.5);
+  const n = { god: true, temple: poi.n, x: poi.x + (dx / d) * off, y: poi.y + (dy / d) * off, t: 0, facing: "down", moving: false, hx: dx / d, hy: dy / d, ...GOD_LOOK, line: () => "平平安安" };
+  S.npcs = S.npcs.filter((m) => !m.god);
+  S.npcs.push(n);
+  S.bubble = { npc: n, text: "孩子，過來一下", until: performance.now() + 3500 };
+  return n;
+}
+function updateGod(nowMs) {
+  const g = S.npcs.find((m) => m.god);
+  if (g) {
+    const d = Math.hypot(g.x - S.player.x, g.y - S.player.y);
+    if (!g.blessed && d < GOD_NEAR_M) giveBless(g);
+    if ((g.leaveAt && nowMs > g.leaveAt) || d > 200) S.npcs = S.npcs.filter((m) => m !== g);
+    return;
+  }
+  if (!S.profile || nowMs < (S.godCheck || 0)) return;
+  S.godCheck = nowMs + 1000;
+  const day = today();
+  if (blessOf(S.progress, day)) return;
+  const poi = (S.map.pois || []).filter((q) => q.k === "temple" && !S.godTried.has(day + q.n))
+    .find((q) => Math.hypot(q.x - S.player.x, q.y - S.player.y) < GOD_TEMPLE_M);
+  if (!poi) return;
+  S.godTried.add(day + poi.n);
+  if (Math.random() < GOD_CHANCE) spawnGod(poi);
+}
+function giveBless(n) {
+  if (!S.profile || n.blessed) return;
+  const before = levelOf(S.progress.points, S.profile.role).lv;
+  const b = bless(S.progress, today());
+  n.blessed = true; n.leaveAt = performance.now() + 5000;
+  if (!b) { S.bubble = { npc: n, text: "今天已經保佑過你了", until: performance.now() + 3200 }; return; }
+  S.bubble = { npc: n, text: b.line, until: performance.now() + 4500 };
+  toast(`🙏 土地公保佑：${b.icon} ${b.name}・${b.desc}（+${BLESS_EXP}）`, "#b45309");
+  addNote(`🙏 土地公保佑：${b.name}`);
+  saveProgress(S.progress);
+  const L = levelOf(S.progress.points, S.profile.role);
+  if (L.lv > before) showLevelUp(L);
+  updateWho();
+  scheduleSync();
+}
+function drawHalo(ctx, x, y, t) {
+  ctx.save();
+  ctx.globalAlpha = 0.35 + 0.15 * Math.sin(t * 2);
+  ctx.strokeStyle = "#facc15"; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.ellipse(x, y, 13, 4, 0, 0, Math.PI * 2); ctx.stroke();
+  ctx.restore();
+}
+
 // 世界方向 → 螢幕上的面向
 function facingOf(vx, vy) {
   const c = Math.cos(S.cam.rot), s = Math.sin(S.cam.rot);
@@ -703,11 +762,13 @@ function facingOf(vx, vy) {
 }
 function updateNpcs(dt) {
   if (!S.npcs.length) { if (S.map.roads.length) spawnNpcs(); return; }
-  const far = S.npcs.filter((n) => Math.hypot(n.x - S.player.x, n.y - S.player.y) > 500);
+  const far = S.npcs.filter((n) => !n.god && Math.hypot(n.x - S.player.x, n.y - S.player.y) > 500);
   if (far.length) { const roads = nearRoads(S.player.x, S.player.y); if (roads.length) for (const n of far) placeNpc(n, roads); }
   const nowMs = performance.now();
+  updateGod(nowMs);
   for (const n of S.npcs) {
     n.t += dt;
+    if (n.god) continue;
     if (n.gift) {
       if (n.found && nowMs > n.respawnAt) { const roads = nearRoads(S.player.x, S.player.y); if (roads.length) newGift(n, roads); }
       if (!n.found && Math.hypot(n.x - S.player.x, n.y - S.player.y) < GIFT_NEAR_M) giveGift(n);
@@ -771,7 +832,7 @@ function update(dt, now) {
       vx = c * sx + s * sy; vy = -s * sx + c * sy;
     }
     // 跑的時候不要衝過頭
-    const spd = !screen && S.moveTarget?.spd ? S.moveTarget.spd : pl.running ? RUN_SPEED : WALK_SPEED;
+    const spd = (!screen && S.moveTarget?.spd ? S.moveTarget.spd : pl.running ? RUN_SPEED : WALK_SPEED) * (blessOf(S.progress, today())?.id === "health" ? HEALTH_SPEED : 1);
     const left = S.moveTarget && !screen ? Math.hypot(S.moveTarget.x - pl.x, S.moveTarget.y - pl.y) : Infinity;
     const stepLen = Math.min(spd * dt, left);
     const nx = pl.x + vx * stepLen, ny = pl.y + vy * stepLen;
@@ -1075,7 +1136,8 @@ function render(now) {
       const drop = a.me && S.dropFx && now < S.dropFx.until ? Math.max(0, 1 - (1 - (S.dropFx.until - now) / 700) / 0.45) : 0;
       ctx.save(); ctx.translate(s.x, s.y - drop * drop * 70); ctx.scale(1, lift);
       drawSlime(ctx, 0, 0, { head: a.head, body: a.body, t: a.t, moving: a.moving, running: a.running, facing: a.facing,
-        size: a.me ? 1.15 : 0.9, alpha: a.me ? 1 : 0.9, label: a.me ? S.profile?.name || "" : "", deco: a.me ? wornOf(S.progress) : null });
+        size: a.me ? 1.15 : 0.9, alpha: a.me ? 1 : 0.9, label: a.me ? S.profile?.name || "" : a.god ? "土地公" : "", deco: a.me ? wornOf(S.progress) : a.deco || null });
+      if (a.npc && a.npc.god) drawHalo(ctx, 0, -36, t);
       if (a.npc && a.npc.gift && !a.npc.found) drawStar(ctx, 0, -34, 6, t);
       if (a.npc && a.npc.event) drawMark(ctx, 0, -32, t);
       ctx.restore();
@@ -1193,21 +1255,25 @@ function draw3D(t) {
     const me = { ...S.player, head: roleOf().head, body: bodyColor(), me: true };
     for (const pet of S.pets) {
       const q = S.r.toScreenV(V, pet.x, pet.y);
-      if (q.x < -40 || q.x > rw + 40 || q.y < -10 || q.y > rh + 40) continue;
+      if (q.x < -rw || q.x > rw * 2 || q.y < -10 || q.y > rh * 2) continue;
       const z = p3(q.x, q.y, 0)[2];
-      if (z > zPlayer + 2) continue;
-      list.push({ pet, q, z, fog: Math.min(1, Math.max(0, q.y / (rh * 0.22))) });
+      if (z > zm - 30) continue;   // 太靠近鏡頭（鏡頭後面）才不畫
+      const b = scr(p3(q.x, q.y, 0));
+      if (b[0] < -120 || b[0] > W + 120 || b[1] < -60 || b[1] > H + 200) continue;
+      list.push({ pet, q, z, near: z > zPlayer + 2, fog: Math.min(1, Math.max(0, q.y / (rh * 0.22))) });
     }
     for (const a of [...S.npcs, me]) {
       if (!a.me && S.cam.scale < 0.5) continue;
       const q = S.r.toScreenV(V, a.x, a.y);
-      if (q.x < -40 || q.x > rw + 40 || q.y < -10 || q.y > rh + 40) continue;
+      if (q.x < -rw || q.x > rw * 2 || q.y < -10 || q.y > rh * 2) continue;
       const z = p3(q.x, q.y, 0)[2];
-      if (z > zm - 30 || (!a.me && z > zPlayer + 2)) continue;
+      if (z > zm - 30) continue;   // 太靠近鏡頭（鏡頭後面）才不畫
+      const b = scr(p3(q.x, q.y, 0));
+      if (b[0] < -120 || b[0] > W + 120 || b[1] < -60 || b[1] > H + 200) continue;
       const hx = a.hx ?? 0, hy = a.hy ?? 1;
       const q2 = S.r.toScreenV(V, a.x + hx, a.y + hy);
       let dx = q2.x - q.x, dy = q2.y - q.y; const m = Math.hypot(dx, dy) || 1; dx /= m; dy /= m;
-      list.push({ actor: a, q, dir: { x: dx, y: dy }, z, fog: Math.min(1, Math.max(0, q.y / (rh * 0.22))) });
+      list.push({ actor: a, q, dir: { x: dx, y: dy }, z, near: !a.me && z > zPlayer + 2, fog: Math.min(1, Math.max(0, q.y / (rh * 0.22))) });
     }
   }
   list.sort((a, b) => a.z - b.z);
@@ -1215,7 +1281,7 @@ function draw3D(t) {
   ctx.lineJoin = "round";
   const tops = [];
   for (const o of list) {
-    ctx.globalAlpha = 0.25 + 0.75 * o.fog;
+    ctx.globalAlpha = (0.25 + 0.75 * o.fog) * (o.near ? 0.45 : 1);   // 比自己更靠近鏡頭的：半透明，不擋視線
     if (o.pet) {
       const b = scr(p3(o.q.x, o.q.y, 0)), u = scr(p3(o.q.x, o.q.y, 20));
       const s3 = Math.max(0.25, (b[1] - u[1]) / 20) * 0.7;
@@ -1227,7 +1293,7 @@ function draw3D(t) {
     if (o.actor) {
       const a = o.actor;
       const top = drawActor3D(ctx, { q: o.q, dir: o.dir, p3, scr, head: a.head, body: a.body, t: a.t, moving: a.moving, running: a.running,
-        size: a.me ? 1.4 : 1.15, gift: Boolean(a.gift && !a.found), deco: a.me ? wornOf(S.progress) : null });
+        size: a.me ? 1.4 : 1.15, gift: Boolean(a.gift && !a.found), deco: a.me ? wornOf(S.progress) : a.deco || null });
       tops.push({ a, top });
       if (a.me) S.meTop = top;
       if (!a.me) S.tapNpc3d.push({ x: top.x, y: top.y + 10, n: a });
@@ -1480,8 +1546,8 @@ function bindSync() {
 
 const DECO_SLOT = (id) => DECOS.find((d) => d.id === id)?.slot || "";
 function bagHtml() {
-  const bag = bagOf(S.progress), lucky = isLucky(S.progress, today());
-  return `${lucky ? '<p class="lucky">💰 今天幸運一整天：找到送禮的居民經驗加倍</p>' : ""}
+  const bag = bagOf(S.progress), bl = blessOf(S.progress, today()), lucky = isLucky(S.progress, today()) && bl?.id !== "wealth";
+  return `${bl ? `<p class="lucky">🙏 土地公保佑：今天${bl.name}（${bl.desc}）</p>` : ""}${lucky ? '<p class="lucky">💰 今天幸運一整天：找到送禮的居民經驗加倍</p>' : ""}
     ${bag.length ? `<div class="bag">${bag.map((g) => `<span><b>${g.icon}</b>${esc(g.name)} ×${g.n}</span>`).join("")}</div>` : '<p class="muted">還是空的。地圖上頭頂有星星的居民會送你東西。</p>'}
     ${S.progress.items?.flower > 0 ? `<button class="btn wide" id="bFlower">🌼 在這裡灑花（+${POINTS.flower}）</button>
     <p class="muted">別人經過可能撿到，撿到的人和你都會加經驗。</p>` : ""}
@@ -1532,27 +1598,31 @@ function drawAvatar(c) {
   ctx.clearRect(0, 0, c.width, c.height);
   drawSlime(ctx, c.width * 0.44, c.height - 6, { head: roleOf().head, body: bodyColor(), size: 2.6, deco: wornOf(S.progress), t: 0.3 });
 }
-function openBag() {
+function openBag(tab) {
+  tab = SLOTS.includes(tab) ? tab : S.bagTab || "head";
+  S.bagTab = tab;
   const p = S.progress, worn = wornOf(p), owned = p.deco?.owned || [];
   openSheet(`
     <h2>背包</h2>
     <div class="bag-av"><canvas id="bagAv" width="100" height="120"></canvas></div>
     <h3>裝飾</h3>
-    ${["head", "face", "hand"].map((slot) => `<div class="deco-row"><span class="slot">${SLOT_NAME[slot]}</span>${DECOS.filter((d) => d.slot === slot).map((d) => owned.includes(d.id)
-      ? `<button class="deco ${worn[slot] === d.id ? "sel" : ""}" data-deco="${d.id}"><b>${d.icon}</b>${esc(d.name)}</button>`
-      : `<span class="deco lock"><b>${d.need ? d.icon : "？"}</b>${d.need ? esc(needText(d)) : "還沒拿到"}</span>`).join("")}</div>`).join("")}
-    <p class="muted">點一下戴上，再點一下拿下。頭上有星星的居民會送裝飾；積極度、暖心值到了也會拿到。</p>
+    <div class="bag-tabs">${SLOTS.map((k) => `<button class="seg ${k === tab ? "sel" : ""}" data-btab="${k}">${worn[k] ? DECOS.find((d) => d.id === worn[k])?.icon + " " : ""}${SLOT_NAME[k]}</button>`).join("")}</div>
+    <div class="deco-grid">${DECOS.filter((d) => d.slot === tab).map((d) => owned.includes(d.id)
+      ? `<button class="deco ${worn[tab] === d.id ? "sel" : ""}" data-deco="${d.id}"><b>${d.icon}</b>${esc(d.name)}</button>`
+      : `<span class="deco lock"><b>${d.need ? d.icon : "？"}</b>${d.need ? esc(needText(d)) : "還沒拿到"}</span>`).join("")}</div>
+    <p class="muted">點一下穿上，再點一下脫下。頭上有星星的居民會送；積極度、暖心值到了也會拿到。</p>
     <h3>物品</h3>
     ${bagHtml()}
-    <button class="btn wide alt" id="bBack">回任務</button>`);
+    <button class="btn wide alt" id="bBack">回任務</button>`, true);
   drawAvatar($("bagAv"));
   document.querySelectorAll("[data-deco]").forEach((b) => (b.onclick = () => {
     toggleDeco(S.progress, b.dataset.deco);
     saveProgress(S.progress); scheduleSync();
     const w = wornOf(S.progress);
     document.querySelectorAll("[data-deco]").forEach((x) => x.classList.toggle("sel", Object.values(w).includes(x.dataset.deco)));
-    drawAvatar($("bagAv"));
+    openBag(tab);
   }));
+  document.querySelectorAll("[data-btab]").forEach((b) => (b.onclick = () => openBag(b.dataset.btab)));
   $("bBack").onclick = openMissions;
   if ($("bFlower")) $("bFlower").onclick = scatterFlower;
 }
@@ -3346,5 +3416,5 @@ async function devHooks() {
 window.__cw = S; // 方便除錯 / 測試
 window.__cwt = { openPerks, openPerk, openPerkForm, openPerkReport, loadPerks, perkFor, openCallGuide, openPet, touchPet, spawnPet, updatePets, dropPlayer, blockedAt, freeSpot, startRoute, stopRoute, planRoute, placeNpc, spawnNpcs, myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
   visibleReports, villageAt, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
-  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, startTutorial, endTutorial, openTutMenu, openFaq, faqItems, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
+  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, spawnGod, giveBless, updateGod, startTutorial, endTutorial, openTutMenu, openFaq, faqItems, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
 init();

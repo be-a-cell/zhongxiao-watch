@@ -23,6 +23,15 @@ export const GIFTS = [
   { id: "d_flower", deco: "flower", exp: 3, w: 1, line: "這朵小花讓你拿著，很可愛" },
   { id: "d_balloon", deco: "balloon", exp: 3, w: 1, line: "活動剩下的氣球，送你一顆" },
   { id: "d_flag", deco: "flag", exp: 3, w: 1, line: "巡守的小旗子，拿著走路很有精神" },
+  { id: "d_vest", deco: "vest", exp: 3, w: 0.7, line: "巡守隊多一件反光背心，晚上穿比較安全" },
+  { id: "d_stripe", deco: "stripe", exp: 3, w: 0.7, line: "這件條紋衫我穿不下了，給你" },
+  { id: "d_jacket", deco: "jacket", exp: 3, w: 0.7, line: "天氣涼了，這件外套給你" },
+  { id: "d_jeans", deco: "jeans", exp: 3, w: 0.7, line: "新買的牛仔褲尺寸不對，送你" },
+  { id: "d_shorts", deco: "shorts", exp: 3, w: 0.7, line: "夏天穿短褲最舒服" },
+  { id: "d_track", deco: "track", exp: 3, w: 0.7, line: "運動褲送你，一起去散步" },
+  { id: "d_sneaker", deco: "sneaker", exp: 3, w: 0.7, line: "白球鞋給你，巡守走路不會累" },
+  { id: "d_boots", deco: "boots", exp: 3, w: 0.7, line: "汐止常下雨，雨鞋很好用" },
+  { id: "d_slipper", deco: "slipper", exp: 3, w: 0.7, line: "藍白拖，出門買東西剛好" },
 ];
 for (const g of GIFTS) if (g.deco) { g.name = DECO[g.deco].name; g.icon = DECO[g.deco].icon; }
 export const GIFT_SKINS = [
