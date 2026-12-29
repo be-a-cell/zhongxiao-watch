@@ -1048,8 +1048,7 @@ function render(now) {
   if (!use3d() && S.cam.scale >= 0.5) for (const pet of S.pets) {
     const q = sc(pet.x, pet.y);
     if (q.x < -30 || q.y < -30 || q.x > S.r.w + 30 || q.y > S.r.h + 30) continue;
-    drawPet(ctx, pet, q.x, q.y, 1.25, t);
-    if (S.bubble && S.bubble.npc === pet) drawBubble(ctx, q.x, q.y - 12, S.bubble.text);
+    drawPet(ctx, pet, q.x, q.y, 0.9, t);   // 對話框由下面共用的 S.bubble 畫（只畫一次）
   }
   if (S.dropFx && now < S.dropFx.until) {   // 小人落地的灰塵圈
     const e = 1 - (S.dropFx.until - now) / 700, q = sc(S.player.x, S.player.y);
@@ -1094,7 +1093,7 @@ function render(now) {
   }
   if (S.bubble) {
     if (now > S.bubble.until) S.bubble = null;
-    else if (!in3d) { const s = sc(S.bubble.npc.x, S.bubble.npc.y); drawBubble(ctx, s.x, s.y, S.bubble.text); }
+    else if (!in3d) { const s = sc(S.bubble.npc.x, S.bubble.npc.y); drawBubble(ctx, s.x, s.y - (S.pets.includes(S.bubble.npc) ? 12 : 0), S.bubble.text); }
   }
 
   // 里長辦公處、派出所不在畫面內時，在邊緣標出方向
@@ -1219,7 +1218,7 @@ function draw3D(t) {
     ctx.globalAlpha = 0.25 + 0.75 * o.fog;
     if (o.pet) {
       const b = scr(p3(o.q.x, o.q.y, 0)), u = scr(p3(o.q.x, o.q.y, 20));
-      const s3 = Math.max(0.3, (b[1] - u[1]) / 20) * 0.95;
+      const s3 = Math.max(0.25, (b[1] - u[1]) / 20) * 0.7;
       drawPet(ctx, o.pet, b[0], b[1], s3, t);
       S.tapPet3d.push({ x: b[0], y: b[1] - 10 * s3, r: 16 * s3 + 8, pet: o.pet });
       if (S.bubble && S.bubble.npc === o.pet) drawBubble(ctx, b[0], b[1] - 14 * s3, S.bubble.text);
@@ -1340,8 +1339,10 @@ function updateWho() {
 }
 
 // ---------- 底部面板 ----------
-function openSheet(html) {
+// tall：從下面拉到接近上方（任務、好康、選單這類內容多的）
+function openSheet(html, tall = false) {
   $("sheetBody").innerHTML = html;
+  $("sheet").classList.toggle("tall", tall);
   $("sheet").classList.remove("hidden"); $("sheetBack").classList.remove("hidden");
   $("sheet").scrollTop = 0;
 }
@@ -1517,7 +1518,7 @@ function openMissions() {
     <button class="btn wide" id="mInvite">邀請好友</button>
     <h3>${esc(roleOf().name)}等級</h3>
     <div class="levels">${LV.map((l, i) => `<span class="${i + 1 === L.lv ? "sel" : i + 1 < L.lv ? "past" : ""}">Lv${i + 1} ${l.name}</span>`).join("")}</div>
-    <button class="btn wide alt" id="mClose">關閉</button>`);
+    <button class="btn wide alt" id="mClose">關閉</button>`, true);
   $("mClose").onclick = closeSheet;
   drawAvatar($("meAv"));
   $("mBag").onclick = openBag;
@@ -1710,10 +1711,10 @@ function chooseEvent(n, ev, o) {
 function openMenu() {
   openSheet(`
     <h2>選單</h2>
+    <button class="menu-item" id="mFaq">常見問題（遇到狀況怎麼辦）</button>
     <button class="menu-item" id="mWhisper">悄悄話</button>
     <button class="menu-item" id="mInviteM">邀請好友</button>
     <button class="menu-item" id="mChief">里長與派出所</button>
-    <button class="menu-item" id="mCallG">該打 110 還是派出所？</button>
     <div class="menu-item setting"><span>移動鍵位置</span><span class="row"><button class="seg ${S.settings.joy === "left" ? "sel" : ""}" data-joy="left">左下</button><button class="seg ${S.settings.joy === "right" ? "sel" : ""}" data-joy="right">右下</button></span></div>
     <button class="menu-item" id="mRole">我的居民（名稱、衣服、帳戶）</button>
     <button class="menu-item" id="mFilter">篩選回報</button>
@@ -1723,12 +1724,13 @@ function openMenu() {
     <button class="menu-item" id="mPrivacy">隱私說明</button>
     <button class="menu-item" id="mAbout">資料來源</button>
     ${SPONSOR_URL && !IS_APP ? `<button class="menu-item" id="mSponsor">贊助</button>` : ""}
-    <button class="btn wide alt" id="mClose">關閉</button>`);
+    <button class="btn wide alt" id="mClose">關閉</button>
+    <p class="menu-foot">Leafbyte 工作室 獨立開發</p>`, true);
+  $("mFaq").onclick = () => openFaq();
   $("mWhisper").onclick = () => openWhisper();
   $("mInviteM").onclick = openInvite;
   if ($("mSponsor")) $("mSponsor").onclick = openSponsor;
   $("mChief").onclick = () => openContacts(S.curVil || HOME_VILLAGE);
-  $("mCallG").onclick = openCallGuide;
   document.querySelectorAll("[data-joy]").forEach((b) => (b.onclick = () => {
     S.settings.joy = b.dataset.joy;
     localStorage.setItem(SET_KEY, JSON.stringify(S.settings));
@@ -1738,7 +1740,7 @@ function openMenu() {
   $("mRole").onclick = () => openProfile(false);
   $("mFilter").onclick = openFilter;
   $("mHelp").onclick = openHelp;
-  $("mTut").onclick = () => { closeSheet(); startTutorial(); };
+  $("mTut").onclick = openTutMenu;
   $("mPrivacy").onclick = openPrivacy;
   $("mIcons").onclick = openIcons;
   $("mAbout").onclick = () => { openSheet(`<h2>資料來源</h2>
@@ -2794,8 +2796,8 @@ function celebrate(done, n) {
 
 // ---------- 新手教學：一步一步帶著做一次練習回報（不送出，結束就刪掉）----------
 // tap：要點亮起來的地方才會往下；next：按提示框的按鈕往下；done：條件成立就往下
-const TUT_STEPS = [
-  { text: "歡迎來巡守！我們先一起做一次回報練習。<br>這次是練習，不會送出，結束後就會刪掉。", next: "開始" },
+const TUT_REPORT = [
+  { text: "我們一起做一次回報練習。<br>這次是練習，不會送出，結束後就會刪掉。", next: "開始" },
   { target: () => $("btnReport"), text: "看到問題時，按「＋ 回報」。", tap: true },
   { target: () => $("rCats")?.querySelector('[data-c="smoke"]'), text: "先選問題類別，這次選「二手菸」。", done: () => S.draft?.cat === "smoke" },
   { target: () => $("rHere")?.parentElement, text: "位置：預設是你現在的位置，也可以按「在地圖上選」。", next: "下一步" },
@@ -2804,7 +2806,41 @@ const TUT_STEPS = [
   { target: () => $("rSend"), text: "最後按「送出」。", tap: true },
   { target: () => practiceRect(), text: "地圖上多了一個圓點，點它看看。", done: () => S.detailId === "practice" && !$("sheet").classList.contains("hidden") },
   { target: () => $("dVotes"), text: "其他人遇到同樣的事，可以按「我也遇到」或「我已關注」。<br>打過 1999 或找過里長，按「我已通報」。<br>處理好了按「已改善」，5 個人按了就算解決。", next: "下一步" },
-  { text: "練習完成！練習回報已經刪掉了。<br>真的遇到問題時，就照這樣回報。<br>選單裡的「新手教學」可以再看一次。", next: "完成", enter: () => { removeReport("practice"); closeSheet(); } },
+  { text: "練習完成！練習回報已經刪掉了。<br>真的遇到問題時，就照這樣回報。", next: "下一步", enter: () => { removeReport("practice"); closeSheet(); } },
+];
+const tutEl = (id) => () => { const e = $(id); return e && !e.classList.contains("hidden") && e.offsetParent !== null ? e : null; };
+function playerRect() {
+  const s = S.r.toScreenV(S.r.view(S.cam), S.player.x, S.player.y), w = 26;
+  return { left: s.x - w, top: s.y - w * 1.6, width: w * 2, height: w * 2.2, round: true };
+}
+// 新手教學分成幾段，選單裡可以挑一段看，也可以全部看一次
+const TUT_TOPICS = [
+  { id: "map", name: "地圖怎麼用", steps: [
+    { target: playerRect, text: "這是汐止的地圖。<br>中間這個方塊小人<b>就是你</b>。", next: "下一步" },
+    { target: tutEl("btnGps"), text: "按「GPS」打開定位，小人就會跟著你在汐止走。<br>手機問能不能用位置時，請按「允許」。", next: "下一步" },
+    { target: tutEl("joystick"), text: "沒開定位時，用這個圓形搖桿移動小人：<br>往哪邊推，小人就往哪邊走。", next: "下一步" },
+    { text: "<b>放大、縮小地圖</b><br>・兩根手指放在地圖上，<b>張開</b>是放大，<b>捏起來</b>是縮小。<br>・用電腦的話，轉滑鼠滾輪。<br>・一根手指按住地圖拖曳，可以看別的地方。", next: "下一步" },
+    { target: tutEl("btnCenter"), text: "看到別的地方以後，按「◎」就會回到你身邊。", next: "下一步" },
+    { target: tutEl("btnView"), text: "這個按鈕換看地圖的方式：<br>從上面看、跟著手機方向轉、立體街景。", next: "下一步" },
+    { target: tutEl("btnDrop"), text: "按住這個小人，拖到地圖上任何地方放開，<br>就能直接跳過去看看。", next: "下一步" },
+  ] },
+  { id: "legend", name: "左上的回報種類", steps: [
+    { target: tutEl("legend"), text: "左上這一排是<b>回報的種類</b>，<br>像二手菸、噪音、違規停車，每一種有自己的顏色。<br>上下滑可以看更多種類。", next: "下一步" },
+    { text: "地圖上的<b>彩色圓點</b>就是大家的回報，顏色對照左上的種類。<br>・圓點越大，代表越多人遇到。<br>・變成灰色，代表已經改善了。<br>・點圓點可以看詳細、按「我也遇到」。", next: "下一步" },
+    { target: () => $("legend")?.querySelector(".chip"), text: "點一下種類，可以<b>隱藏或顯示</b>這一種回報。<br>後面的數字是最近的件數。", next: "下一步" },
+  ] },
+  { id: "top", name: "右上的好康、任務、選單", steps: [
+    { target: tutEl("btnPerks"), text: "<b>好康</b>：各里的活動、市集、校慶、優惠消息。<br>可以按愛心、按「我想參加」，也可以自己發布活動。<br>有小紅點就是有新消息。", next: "下一步" },
+    { target: tutEl("btnMissions"), text: "<b>任務</b>：每天的小任務。<br>完成會拿經驗值、升等級，也能看你的居民和背包。", next: "下一步" },
+    { target: tutEl("btnMenu"), text: "<b>選單</b>：常見問題（像是該打 110 還是派出所）、<br>里長電話、邀請好友、再看一次教學，都在這裡。", next: "下一步" },
+  ] },
+  { id: "report", name: "怎麼回報（練習一次）", steps: TUT_REPORT },
+  { id: "sponsor", name: "支持我們", steps: [
+    { text: "這個遊戲是 <b>Leafbyte 工作室</b>獨立開發的，<br>沒有公司或政府的經費。", next: "下一步" },
+    { target: () => SPONSOR_URL ? $("btnMenu") : null,
+      text: SPONSOR_URL ? "地圖、伺服器、內容審查，每個月都要花錢。<br>如果覺得好用，<b>非常需要你的贊助</b>，讓它可以一直開下去。<br>贊助在右上「選單」→「贊助」。"
+        : "地圖、伺服器、內容審查，每個月都要花錢。<br>贊助管道正在準備中，開好後會放在「選單」裡，<br>到時候<b>非常需要你的支持</b>！", next: "下一步" },
+  ] },
 ];
 const TUT_KEY = "cw_tutorial_done";
 function practiceRect() {
@@ -2812,8 +2848,13 @@ function practiceRect() {
   const s = S.r.toScreenV(S.r.view(S.cam), r.x, r.y), rad = 22;
   return { left: s.x - rad, top: s.y - rad, width: rad * 2, height: rad * 2, round: true };
 }
-function startTutorial() {
+function startTutorial(ids) {
   endTutorial(false);
+  const topics = TUT_TOPICS.filter((t) => !ids || ids.includes(t.id));
+  const steps = [];
+  if (!ids) steps.push({ text: "歡迎來巡守！<br>我們花幾分鐘，一步一步認識這個地圖。<br>隨時可以按左下的「略過教學」。", next: "開始" });
+  topics.forEach((t) => t.steps.forEach((st, k) => steps.push({ ...st, topic: k ? "" : t.name })));
+  steps.push({ text: "教學結束！<br>想再看哪一段，到右上「選單」→「新手教學」。<br>有問題可以看「選單」→「常見問題」。", next: "完成" });
   removeReport("practice");
   S.filters.cats.add("smoke"); S.visDirty = true;
   if (S.view !== "north") setView("north");
@@ -2822,15 +2863,15 @@ function startTutorial() {
   const el = document.createElement("div");
   el.id = "tut";
   el.innerHTML = `<div class="tut-hole"></div>${'<div class="tut-b"></div>'.repeat(4)}
-    <div class="tut-tip"><p id="tutText"></p><button class="btn" id="tutNext"></button></div>
+    <div class="tut-tip"><p id="tutText"></p><div class="row"><small id="tutN" class="muted"></small><button class="btn" id="tutNext"></button></div></div>
     <button class="tut-skip" id="tutSkip">略過教學</button>`;
   document.body.appendChild(el);
-  S.tut = { i: -1, el };
+  S.tut = { i: -1, el, steps };
   $("tutSkip").onclick = () => endTutorial(true);
   $("tutNext").onclick = () => tutGo(S.tut.i + 1);
   // 點到亮起來的地方：讓原本的按鈕先動作，再往下一步
   S.tut.onTap = (e) => {
-    const st = TUT_STEPS[S.tut?.i]; if (!st?.tap) return;
+    const st = S.tut?.steps[S.tut.i]; if (!st?.tap) return;
     const t = st.target(); if (t instanceof Element && t.contains(e.target)) setTimeout(() => S.tut && tutGo(S.tut.i + 1), 0);
   };
   document.addEventListener("click", S.tut.onTap, true);
@@ -2840,17 +2881,18 @@ function startTutorial() {
 }
 function tutGo(i) {
   if (!S.tut) return;
-  if (i >= TUT_STEPS.length) return endTutorial(true);
+  if (i >= S.tut.steps.length) return endTutorial(true);
   S.tut.i = i;
-  const st = TUT_STEPS[i];
+  const st = S.tut.steps[i];
   st.enter?.();
-  $("tutText").innerHTML = st.text;
+  $("tutText").innerHTML = (st.topic ? `<b class="tut-topic">${esc(st.topic)}</b>` : "") + st.text;
   $("tutNext").textContent = st.next || "";
   $("tutNext").classList.toggle("hidden", !st.next);
+  $("tutN").textContent = `${i + 1} / ${S.tut.steps.length}`;
   S.tut.scrolled = false;
 }
 function tutLayout() {
-  const st = TUT_STEPS[S.tut.i], el = S.tut.el;
+  const st = S.tut.steps[S.tut.i], el = S.tut.el;
   if (st.done && st.done()) return tutGo(S.tut.i + 1);
   let t = st.target ? st.target() : null;
   if (t instanceof Element) {
@@ -2872,6 +2914,17 @@ function tutLayout() {
   const tip = el.querySelector(".tut-tip");
   const below = !t || hole.y + hole.h / 2 < H / 2;
   tip.style.top = t ? (below ? Math.min(H - tip.offsetHeight - 70, hole.y + hole.h + 12) : Math.max(10, hole.y - tip.offsetHeight - 12)) + "px" : (H - tip.offsetHeight) / 2 + "px";
+}
+function openTutMenu() {
+  openSheet(`
+    <h2>新手教學</h2>
+    <p class="muted">一步一步帶你看，隨時可以略過。</p>
+    <button class="btn wide" id="tmAll">全部看一次</button>
+    ${TUT_TOPICS.map((t, k) => `<button class="menu-item big" data-tm="${t.id}">${k + 1}. ${esc(t.name)}</button>`).join("")}
+    <button class="btn wide alt" id="tmClose">關閉</button>`, true);
+  $("tmAll").onclick = () => { closeSheet(); startTutorial(); };
+  document.querySelectorAll("[data-tm]").forEach((b) => (b.onclick = () => { closeSheet(); startTutorial([b.dataset.tm]); }));
+  $("tmClose").onclick = closeSheet;
 }
 function endTutorial(finished) {
   if (!S.tut) return;
@@ -2934,9 +2987,9 @@ function openPerks(f) {
     ${list.length ? list.map((p) => `<button class="perk-row ${seen.includes(p.id || p.title) || mine.includes(p.id) ? "" : "new"}" data-pi="${S.perks.indexOf(p)}">
         <span class="perk-who">${esc(perkWho(p).join("、"))}</span>
         <span class="perk-main"><b>${esc(p.title)}</b><small>${esc(perkDate(p))}${p.place ? "・" + esc(p.place) : ""}</small></span>
-        <span class="perk-side">${p.kind ? `<span class="perk-kind">${esc(p.kind)}</span>` : ""}${p.user ? `<small>♥ ${+p.likes || 0}</small>` : ""}</span>
+        <span class="perk-side">${p.kind ? `<span class="perk-kind">${esc(p.kind)}</span>` : ""}${p.user ? `<small>♥ ${+p.likes || 0}${+p.joins ? `・🙋 ${+p.joins}` : ""}</small>` : ""}</span>
       </button>`).join("") : `<p class="muted">目前沒有好康</p>`}
-    <button class="btn wide alt" id="pkClose">關閉</button>`);
+    <button class="btn wide alt" id="pkClose">關閉</button>`, true);
   $("pkNew").onclick = () => openPerkForm();
   $("pkVil").onchange = (e) => openPerks({ ...f, vil: e.target.value });
   document.querySelectorAll("[data-pk]").forEach((b) => (b.onclick = () => openPerks({ ...f, kind: b.dataset.pk })));
@@ -2947,7 +3000,7 @@ function openPerk(p) {
   const seen = perkSeen(), id = p.id || p.title;
   if (!seen.includes(id)) { seen.push(id); localStorage.setItem(PERK_SEEN, JSON.stringify(seen.slice(-200))); perkDot(); }
   const has = Number.isFinite(+p.lat) && Number.isFinite(+p.lon) && p.lat !== "" && p.lon !== "";
-  const mine = api.myPerks().includes(p.id), acts = api.perkActs(), liked = acts[`${p.id}:like`];
+  const mine = api.myPerks().includes(p.id), acts = api.perkActs(), liked = acts[`${p.id}:like`], joined = acts[`${p.id}:join`];
   openSheet(`
     <div class="perk-detail"><h2>${esc(p.title)}</h2>
     <p>${p.kind ? `<span class="perk-kind">${esc(p.kind)}</span> ` : ""}<span class="muted">參與：${esc(perkWho(p).join("、"))}</span>${mine ? ` <span class="muted">・你發布的</span>` : ""}</p>
@@ -2959,14 +3012,22 @@ function openPerk(p) {
     ${has ? `<button class="btn alt" id="pkGo">在地圖上帶我去</button>` : ""}
     ${p.user ? `<div class="row perk-acts">
       <button class="btn alt ${liked ? "on" : ""}" id="pkLike" ${liked || mine ? "disabled" : ""}>♥ ${+p.likes || 0}</button>
-      ${mine ? "" : `<button class="btn alt" id="pkReport">檢舉</button>`}</div>` : ""}
-    <button class="btn wide alt" id="pkBack">回到好康</button>`);
+      <button class="btn alt ${joined ? "on" : ""}" id="pkJoin" ${joined || mine ? "disabled" : ""}>🙋 我想參加 ${+p.joins || 0}</button></div>
+      ${mine ? `<button class="btn wide alt" id="pkEdit">✏️ 編輯</button><p class="muted small">改完會重新審查</p>`
+        : `<button class="linkbtn perk-report" id="pkReport">檢舉這則</button>`}` : ""}
+    <button class="btn wide alt" id="pkBack">回到好康</button>`, true);
   if ($("pkGo")) $("pkGo").onclick = () => { const q = S.geo.toXY(+p.lat, +p.lon); closeSheet(); startRoute(q.x, q.y, p.place || p.title); };
   if ($("pkLike")) $("pkLike").onclick = async () => {
     $("pkLike").disabled = true;
     try { const r = await api.perkAct(p.id, "like"); if (!r.again) p.likes = (+p.likes || 0) + 1; openPerk(p); }
     catch (e) { toast(e.message); $("pkLike").disabled = false; }
   };
+  if ($("pkJoin")) $("pkJoin").onclick = async () => {
+    $("pkJoin").disabled = true;
+    try { const r = await api.perkAct(p.id, "join"); if (!r.again) p.joins = (+p.joins || 0) + 1; toast("已記下，活動前記得看時間"); openPerk(p); }
+    catch (e) { toast(e.message); $("pkJoin").disabled = false; }
+  };
+  if ($("pkEdit")) $("pkEdit").onclick = () => openPerkForm(perkToForm(p));
   if ($("pkReport")) $("pkReport").onclick = () => openPerkReport(p);
   $("pkBack").onclick = () => openPerks();
 }
@@ -2975,7 +3036,7 @@ function openPerkReport(p) {
     <h2>檢舉「${esc(p.title)}」</h2>
     <p class="muted">檢舉後這則會先從你的手機下架；${PERK_REPORT_N} 人檢舉就全部下架，等管理者確認。</p>
     ${api.PERK_REPORT_REASONS.map((r) => `<button class="menu-item" data-rr="${esc(r)}">${esc(r)}</button>`).join("")}
-    <button class="btn wide alt" id="prBack">取消</button>`);
+    <button class="btn wide alt" id="prBack">取消</button>`, true);
   document.querySelectorAll("[data-rr]").forEach((b) => (b.onclick = async () => {
     try {
       await api.perkAct(p.id, "report", b.dataset.rr);
@@ -2986,12 +3047,19 @@ function openPerkReport(p) {
   }));
   $("prBack").onclick = () => openPerk(p);
 }
-// 好康逗相報：發布表單
+// 已發布的好康 → 表單資料（編輯用）
+function perkToForm(p) {
+  const [t0 = "", t1 = ""] = String(p.time || "").split("–");
+  return { id: p.id, kind: p.kind || "活動", who: perkWho(p), multi: !!(p.end && p.end !== p.date), date: p.date || today(), end: p.end || "",
+    t0, t1, title: p.title || "", place: p.place || "", body: p.body || "", here: false,
+    keepLL: p.lat !== "" && p.lat != null ? { lat: p.lat, lon: p.lon } : null, photo: p.photo ? "keep" : "", oldPhoto: p.photo || "" };
+}
+// 好康逗相報：發布表單（d.id 有值 = 編輯）
 function openPerkForm(d) {
   d = d || { kind: "活動", who: S.curVil ? [S.curVil] : ["全部"], multi: false, date: today(), end: "", t0: "", t1: "", title: "", place: "", body: "", here: false, photo: "" };
   const vils = S.r.villages.map((v) => v.name).sort((a, b) => a.localeCompare(b, "zh-Hant"));
   openSheet(`
-    <h2>好康逗相報</h2>
+    <h2>${d.id ? "編輯好康" : "好康逗相報"}</h2>
     <label class="fld">標題<input id="pfTitle" maxlength="40" value="${esc(d.title)}" placeholder="例：樟樹灣假日市集"></label>
     <div class="fld">類型<div class="row">${PERK_KINDS.map((k) => `<button class="seg ${k === d.kind ? "sel" : ""}" data-pfk="${k}">${k}</button>`).join("")}</div></div>
     <div class="fld">參與的里
@@ -3004,14 +3072,14 @@ function openPerkForm(d) {
       <div class="row"><input type="time" id="pfT0" value="${esc(d.t0)}"><span>到</span><input type="time" id="pfT1" value="${esc(d.t1)}"><small class="muted">時段可不填</small></div>
     </div>
     <label class="fld">地點<input id="pfPlace" maxlength="60" value="${esc(d.place)}" placeholder="例：忠孝里辦公處前"></label>
-    <label class="chk"><input type="checkbox" id="pfHere" ${d.here ? "checked" : ""}> 標在我現在的位置（可以帶路）</label>
+    <label class="chk"><input type="checkbox" id="pfHere" ${d.here ? "checked" : ""}> ${d.keepLL ? "改標在我現在的位置" : "標在我現在的位置（可以帶路）"}</label>
     <label class="fld">活動內容<textarea id="pfBody" maxlength="600" rows="5" placeholder="有什麼活動、要不要報名、費用…">${esc(d.body)}</textarea></label>
     <div class="fld">照片（選填）
-      ${d.photo ? `<img class="perk-photo" src="${d.photo}" alt="照片預覽"><button class="linkbtn" id="pfNoPhoto">移除照片</button>` : `<label class="btn alt file">選擇照片<input type="file" id="pfFile" accept="image/*"></label>`}
+      ${d.photo ? `<img class="perk-photo" src="${esc(d.photo === "keep" ? perkPhoto({ photo: d.oldPhoto }) : d.photo)}" alt="照片預覽"><button class="linkbtn" id="pfNoPhoto">移除照片</button>` : `<label class="btn alt file">選擇照片<input type="file" id="pfFile" accept="image/*"></label>`}
     </div>
-    <p class="muted">送出後經審查才上架，會記錄你的玩家 ID。</p>
-    <button class="btn wide" id="pfOk">發布</button>
-    <button class="btn wide alt" id="pfBack">取消</button>`);
+    <p class="muted">${d.id ? "改完會重新審查，通過後再上架。" : "送出後經審查才上架，會記錄你的玩家 ID。"}</p>
+    <button class="btn wide" id="pfOk">${d.id ? "送出修改" : "發布"}</button>
+    <button class="btn wide alt" id="pfBack">取消</button>`, true);
   const grab = () => Object.assign(d, { title: $("pfTitle").value.trim(), date: $("pfD0").value, end: $("pfD1")?.value || "", t0: $("pfT0").value, t1: $("pfT1").value,
     place: $("pfPlace").value.trim(), body: $("pfBody").value.trim(), here: $("pfHere").checked });
   document.querySelectorAll("[data-pfk]").forEach((b) => (b.onclick = () => { grab(); d.kind = b.dataset.pfk; openPerkForm(d); }));
@@ -3020,23 +3088,30 @@ function openPerkForm(d) {
   $("pfWho").onchange = (e) => { grab(); const v = e.target.value; if (!v) return; d.who = v === "全部" ? ["全部"] : [...d.who.filter((w) => w !== "全部"), v]; openPerkForm(d); };
   if ($("pfFile")) $("pfFile").onchange = async (e) => { const f = e.target.files[0]; if (!f) return; grab(); try { d.photo = await shrinkPhoto(f); } catch { toast("照片讀不到"); } openPerkForm(d); };
   if ($("pfNoPhoto")) $("pfNoPhoto").onclick = () => { grab(); d.photo = ""; openPerkForm(d); };
-  $("pfBack").onclick = () => openPerks();
+  $("pfBack").onclick = () => { const p = d.id && (S.perks || []).find((x) => x.id === d.id); p ? openPerk(p) : openPerks(); };
   $("pfOk").onclick = async () => {
     grab();
     const err = !d.title ? "請填標題" : !d.date ? "請填活動日期" : d.multi && (!d.end || d.end < d.date) ? "請填結束日（在開始日之後）" : !d.body ? "請填活動內容" : "";
     if (err) { toast(err); return; }
-    const ll = d.here ? S.geo.toLatLon(S.player.x, S.player.y) : null;
+    const here = d.here ? S.geo.toLatLon(S.player.x, S.player.y) : null;
+    const ll = here ? { lat: +here.lat.toFixed(5), lon: +here.lon.toFixed(5) } : d.keepLL || { lat: "", lon: "" };
     $("pfOk").disabled = true; $("pfOk").textContent = "審查中…";
     try {
-      const r = await api.postPerk({ title: d.title, kind: d.kind, who: d.who, date: d.date, end: d.multi ? d.end : d.date, t0: d.t0, t1: d.t1,
-        place: d.place, body: d.body, photo: d.photo, lat: ll ? +ll.lat.toFixed(5) : "", lon: ll ? +ll.lon.toFixed(5) : "" });
-      if (r.status === "已發布") {
+      const body = { title: d.title, kind: d.kind, who: d.who, date: d.date, end: d.multi ? d.end : d.date, t0: d.t0, t1: d.t1,
+        place: d.place, body: d.body, photo: d.photo, lat: ll.lat, lon: ll.lon };
+      const wasEdit = !!d.id;
+      const r = wasEdit ? await api.editPerk(d.id, body) : await api.postPerk(body);
+      if (!r.ok && r.error) throw new Error(r.error);
+      if (r.id) d.id = r.id;   // 沒過審查時，再改就是編輯同一則
+      if (d.photo && d.photo !== "keep" && wasEdit) d.oldPhoto = "";
+      if (r.status === "已發布" && wasEdit) { toast("✏️ 修改已上架", "#16a34a"); await loadPerks(); const p = S.perks.find((x) => x.id === d.id); p ? openPerk(p) : openPerks(); }
+      else if (r.status === "已發布") {
         if (!api.isOnline()) { track("perk"); toast(`🎉 已上架（+${POINTS.perk}）`, "#16a34a"); } else toast("🎉 已上架", "#16a34a");
         addNote(`🎉 發布好康「${d.title}」`);
         await loadPerks(); openPerks({ vil: "", kind: "" });
       } else if (r.status === "待審") { toast("已送出，確認後上架"); openPerks(); }
       else openPerkRejected(d, r.reason);
-    } catch (e) { toast(e.message); $("pfOk").disabled = false; $("pfOk").textContent = "發布"; }
+    } catch (e) { toast(e.message); $("pfOk").disabled = false; $("pfOk").textContent = d.id ? "送出修改" : "發布"; }
   };
 }
 function openPerkRejected(d, reason) {
@@ -3044,9 +3119,48 @@ function openPerkRejected(d, reason) {
     <h2>沒有通過審查</h2>
     <p>${esc(reason || "內容不適合公開")}</p>
     <button class="btn wide" id="prEdit">修改後再發布</button>
-    <button class="btn wide alt" id="prClose">關閉</button>`);
+    <button class="btn wide alt" id="prClose">關閉</button>`, true);
   $("prEdit").onclick = () => openPerkForm(d);
   $("prClose").onclick = closeSheet;
+}
+
+// ---------- 常見問題：可以搜尋；有的直接打開對應的說明 ----------
+function faqItems() {
+  return [
+    { q: "該打 110、派出所，還是上網檢舉？", go: openCallGuide },
+    ...CATEGORIES.map((c) => ({ q: `遇到${c.name}怎麼辦？`, go: () => openGuide(c), k: c.tips || "" })),
+    { q: "怎麼放大、縮小地圖？", a: "兩根手指放在地圖上，張開是放大，捏起來是縮小。電腦轉滑鼠滾輪。一根手指拖曳可以看別的地方，按「◎」回到自己身邊。" },
+    { q: "地圖上的圓點是什麼？", a: `彩色圓點是大家的回報，顏色對照左上的種類。圓點越大代表越多人遇到；${RESOLVE_N} 個人按「已改善」就算解決，會變成灰色。` },
+    { q: "怎麼移動小人？", a: "按「GPS」打開定位，小人會跟著你走。沒開定位就用搖桿，或把右下的小人拖到地圖上。" },
+    { q: "回報了可以取消嗎？", a: `可以。自己的回報 ${CANCEL_HOURS} 小時內，點那個圓點按「取消我的回報」。` },
+    { q: "別人看得到我是誰嗎？", a: "看不到。地圖上只有種類、地點和時間，不會顯示你的名字或電話。", go: openPrivacy, btn: "看隱私說明" },
+    { q: "好康是什麼？", a: "各里的活動、市集、校慶、優惠消息。右上「好康」可以依里和類型篩選。" },
+    { q: "怎麼發布好康？", a: "右上「好康」→「＋ 好康逗相報」，填標題、時間、內容，可以加照片。送出後會先審查，通過就上架。每天最多 3 則。" },
+    { q: "發布的好康可以修改嗎？", a: "可以。打開自己發布的那一則，按「編輯」。改完會再審查一次，通過後再上架。" },
+    { q: "好康為什麼沒有通過？", a: "廣告推銷、內容不清楚、和別人重複，或不像真的活動，都可能被退回。照提示修改後可以再送出。" },
+    { q: "好康的消息不實怎麼辦？", a: "在那一則按「檢舉這則」。檢舉後先從你的手機下架；5 個人檢舉就全部下架，由管理者確認。確認不實，發布的人不能再發布，檢舉的人加經驗。" },
+    { q: "「我想參加」是什麼？", a: "讓發布的人知道大概有多少人想來。這不是報名，要報名請看活動內容。" },
+    { q: "經驗值和等級怎麼拿？", a: "完成右上「任務」裡的每日任務、回報、幫忙確認別人的回報，都會加經驗值，累積就會升級。" },
+    { q: "暖心值是什麼？", a: "幫助路上的居民、送小花給別人，會加暖心值。不理他們不會扣分。" },
+    { q: "圖示代表什麼？", go: openIcons, btn: "看圖示說明" },
+    { q: "還想知道更多玩法", go: openHelp, btn: "看怎麼玩" },
+    { q: "誰做的？要怎麼支持？", a: "這是 Leafbyte 工作室獨立開發的，沒有公司或政府經費。" + (SPONSOR_URL ? "選單裡的「贊助」可以支持我們。" : "贊助管道準備中，開好後會放在選單裡。") },
+  ];
+}
+function openFaq(q = "") {
+  const all = faqItems(), k = q.trim();
+  const list = k ? all.filter((f) => (f.q + (f.a || "") + (f.k || "")).includes(k)) : all;
+  openSheet(`
+    <h2>常見問題</h2>
+    <input id="faqQ" class="faq-q" type="search" value="${esc(q)}" placeholder="搜尋，例如：二手菸、好康、取消">
+    <div id="faqList">${list.map((f) => f.a
+      ? `<details class="faq"><summary>${esc(f.q)}</summary><p>${esc(f.a)}</p>${f.go ? `<button class="btn alt" data-fq="${all.indexOf(f)}">${esc(f.btn)}</button>` : ""}</details>`
+      : `<button class="menu-item faq-go" data-fq="${all.indexOf(f)}">${esc(f.q)}<span>›</span></button>`).join("") || `<p class="muted">找不到，換個字試試</p>`}</div>
+    <button class="btn wide alt" id="faqClose">關閉</button>`, true);
+  const inp = $("faqQ");
+  inp.oninput = () => { clearTimeout(S.faqT); S.faqT = setTimeout(() => { openFaq(inp.value); const n = $("faqQ"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 250); };
+  document.querySelectorAll("[data-fq]").forEach((b) => (b.onclick = () => all[+b.dataset.fq].go()));
+  $("faqClose").onclick = closeSheet;
 }
 
 // ---------- 該打哪裡：110、派出所、上網檢舉、1999 ----------
@@ -3059,7 +3173,7 @@ function openCallGuide() {
     <h2>該打哪裡？</h2>
     ${CALL_GUIDE.map((g) => `<h3>${esc(g.title)}</h3>
       <ul class="steps">${g.items.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>${btn(g)}`).join("")}
-    <button class="btn wide alt" id="cgClose">關閉</button>`);
+    <button class="btn wide alt" id="cgClose">關閉</button>`, true);
   $("cgClose").onclick = closeSheet;
 }
 document.addEventListener("click", (e) => { if (e.target.closest?.("[data-callguide]")) openCallGuide(); });
@@ -3228,5 +3342,5 @@ async function devHooks() {
 window.__cw = S; // 方便除錯 / 測試
 window.__cwt = { openPerks, openPerk, openPerkForm, openPerkReport, loadPerks, perkFor, openCallGuide, openPet, touchPet, spawnPet, updatePets, dropPlayer, blockedAt, freeSpot, startRoute, stopRoute, planRoute, placeNpc, spawnNpcs, myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
   visibleReports, villageAt, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
-  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, startTutorial, endTutorial, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
+  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, startTutorial, endTutorial, openTutMenu, openFaq, faqItems, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
 init();

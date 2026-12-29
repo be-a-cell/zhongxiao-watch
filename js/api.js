@@ -380,20 +380,30 @@ export async function postPerk(p) {
     if (list.some((x) => nt(x.title) === nt(p.title) && x.date <= (p.end || p.date) && p.date <= (x.end || x.date))) throw new Error("已經有人發布過同樣的活動");
     const id = "P" + Math.random().toString(36).slice(2, 10).toUpperCase();
     list.push({ id, title: p.title, kind: p.kind, who: p.who, date: p.date, end: p.end || p.date, time: [p.t0, p.t1].filter(Boolean).join("–"),
-      place: p.place, lat: p.lat ?? "", lon: p.lon ?? "", body: p.body, photo: p.photo || "", likes: 0, user: true, at: new Date().toISOString() });
+      place: p.place, lat: p.lat ?? "", lon: p.lon ?? "", body: p.body, photo: p.photo || "", likes: 0, joins: 0, user: true, at: new Date().toISOString() });
     localStorage.setItem(PERK_LOCAL, JSON.stringify(list.slice(-100)));
     out = { ok: true, id, status: "已發布" };
   }
   localStorage.setItem(PERK_MINE, JSON.stringify([...myPerks(), out.id].slice(-100)));
   return out;
 }
+// 編輯自己的好康：線上會重新 AI 審查。photo："keep" 沿用、"" 拿掉、data URL 換新
+export async function editPerk(id, p) {
+  if (API_URL) return post({ action: "perkEdit", anon: anonId(), id, ...p });
+  const list = readJson(PERK_LOCAL, []), x = list.find((y) => y.id === id);
+  if (!x) throw new Error("找不到這則好康");
+  Object.assign(x, { title: p.title, kind: p.kind, who: p.who, date: p.date, end: p.end || p.date, time: [p.t0, p.t1].filter(Boolean).join("–"),
+    place: p.place, lat: p.lat ?? "", lon: p.lon ?? "", body: p.body, photo: p.photo === "keep" ? x.photo : p.photo || "", edited: true });
+  localStorage.setItem(PERK_LOCAL, JSON.stringify(list));
+  return { ok: true, id, status: "已發布" };
+}
 export async function perkAct(id, act, reason = "") {
   const k = `${id}:${act}`, acts = perkActs();
   if (acts[k]) return { ok: true, again: true };
   if (API_URL) await post({ action: "perkAct", anon: anonId(), id, act, reason });
-  else if (act === "like") {
-    const list = readJson(PERK_LOCAL, []), p = list.find((x) => x.id === id);
-    if (p) { p.likes = (p.likes || 0) + 1; localStorage.setItem(PERK_LOCAL, JSON.stringify(list)); }
+  else if (act === "like" || act === "join") {
+    const list = readJson(PERK_LOCAL, []), p = list.find((x) => x.id === id), f = act === "like" ? "likes" : "joins";
+    if (p) { p[f] = (p[f] || 0) + 1; localStorage.setItem(PERK_LOCAL, JSON.stringify(list)); }
   }
   acts[k] = 1;
   localStorage.setItem(PERK_ACTS, JSON.stringify(acts));

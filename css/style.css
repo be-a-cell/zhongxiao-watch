@@ -3,12 +3,18 @@
   src: url("../fonts/cubic11-subset.woff2") format("woff2"), url("../fonts/cubic11-subset.ttf") format("truetype");
   font-display: swap;
 }
+/* 精簡版沒有的字（玩家自己打的字）才會下載完整版 */
+@font-face {
+  font-family: "Cubic11Full";
+  src: url("../fonts/cubic11-full.woff2") format("woff2");
+  font-display: swap;
+}
 :root {
   --ink: #2b2d42;
   --paper: #fffdf7;
   --line: #d9d2c3;
   --accent: #f97316;
-  --font: "Cubic11", system-ui, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+  --font: "Cubic11", "Cubic11Full", system-ui, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: #efece3; color: var(--ink); font-family: var(--font); }
@@ -318,17 +324,37 @@ body.routing #arcadeBanner, body.routing #pickHint { top: calc(env(safe-area-ins
 .perk-main small { color: #8a8170; }
 .perk-kind { font-size: 11px; border-radius: 10px; padding: 2px 7px; background: #fef3c7; color: #92400e; white-space: nowrap; }
 .perk-row.new b::after { content: " NEW"; color: #f97316; font-size: 10px; }
-.perk-main, .perk-detail { font-family: system-ui, "Noto Sans TC", sans-serif; }
+
 .perk-side { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 .perk-side small { color: #db2777; font-size: 11px; }
 .perk-photo { display: block; max-width: 100%; max-height: 260px; border-radius: 10px; margin: 8px 0; object-fit: cover; }
 .perk-acts .btn { flex: 1; }
 .perk-acts .btn.on { color: #db2777; border-color: #db2777; }
 .fld { display: block; margin: 10px 0; font-size: 13px; color: #5b5345; }
-.fld input:not([type=checkbox]), .fld textarea, .fld select { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; border: 1px solid var(--line); border-radius: 8px; padding: 8px; font: inherit; font-family: system-ui, sans-serif; background: #fff; }
+.fld input:not([type=checkbox]), .fld textarea, .fld select { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; border: 1px solid var(--line); border-radius: 8px; padding: 8px; font: inherit; background: #fff; }
 .fld .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
 .fld .row input { width: auto; flex: 1; min-width: 0; margin-top: 0; }
 .perk-chip { display: inline-flex; align-items: center; gap: 4px; background: #eff6ff; color: #1d4ed8; border-radius: 14px; padding: 3px 10px; font-size: 13px; }
 .perk-chip button { border: 0; background: none; color: #1d4ed8; padding: 0; font-size: 12px; cursor: pointer; }
 .chk { display: flex; gap: 6px; align-items: center; font-size: 13px; margin: 6px 0; }
 .fld > .btn.file { display: block; margin-top: 6px; text-align: center; }
+#sheet.tall { top: calc(env(safe-area-inset-top) + 52px); max-height: none; border-radius: 16px 16px 0 0; }
+
+.perk-acts .btn { flex: 1; }
+.linkbtn.perk-report { display: block; margin: 6px 0 4px auto; font-size: 12px; color: #94a3b8; }
+.muted.small { font-size: 12px; margin: 2px 0 8px; text-align: center; }
+
+.tut-tip p { font-size: 17px; line-height: 1.7; }
+.tut-tip .row { justify-content: space-between; align-items: center; }
+.tut-tip .btn { font-size: 16px; padding: 8px 20px; }
+.tut-topic { display: block; color: #b45309; font-size: 14px; margin-bottom: 2px; }
+.tut-skip { font-size: 15px; }
+.menu-item.big { font-size: 17px; padding: 15px 4px; }
+.menu-foot { text-align: center; color: #94a3b8; font-size: 12px; margin: 12px 0 4px; }
+.faq-q { width: 100%; box-sizing: border-box; font-size: 16px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; margin: 4px 0 8px; }
+details.faq { border-bottom: 1px solid var(--line); padding: 2px 4px; }
+details.faq summary { padding: 11px 0; font-size: 15px; cursor: pointer; }
+details.faq p { margin: 0 0 10px; line-height: 1.7; font-size: 15px; }
+details.faq .btn { margin-bottom: 10px; }
+.menu-item.faq-go { display: flex; justify-content: space-between; }
+.menu-item.faq-go span { color: #94a3b8; }
