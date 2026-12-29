@@ -8,9 +8,15 @@ export const HOME_VILLAGE = "忠孝里";
 
 // Google 登入用戶端 ID（連結帳戶備份等級與外觀用，見 docs/部署說明.md）；留空 = 不顯示連結按鈕
 // 要和 backend/Code.gs 的 GOOGLE_CLIENT_ID 一樣
-// 贊助：網頁版選單的「贊助」連到這裡（例：綠界、PayPal、Buy Me a Coffee 的贊助頁）；留空 = 不顯示。
+// 贊助：綠界收款連結，一個金額一個網址；amount 0 = 讓對方自己填金額。全部留空 = 選單不顯示「贊助」。
 // Google Play 版不顯示（Play 規定 App 內贊助要用 Play 付款）。
-export const SPONSOR_URL = "";
+export const SPONSOR_LINKS = [
+  { amount: 30, url: "" },
+  { amount: 50, url: "" },
+  { amount: 100, url: "" },
+  { amount: 0, url: "" },
+];
+export const SPONSOR_URL = SPONSOR_LINKS.some((l) => l.url) ? "set" : "";
 // 管理者 Email：里長或查核單位來信索取陳情資料
 export const CONTACT_EMAIL = "leafbyte.studio.tw@gmail.com";
 export const GOOGLE_CLIENT_ID = "";

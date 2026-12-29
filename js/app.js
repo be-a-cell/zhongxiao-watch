@@ -1,5 +1,5 @@
 import { APP_TITLE, CATEGORIES, FREQ_OPTIONS, ROLES, LOCAL_CONTACTS, NEAR_ALERT_M, ARCADE_ENTER_M, CALL_CHANNELS, RESOLVE_METHODS, RESOLVE_N, PERSON_ROLES, CANCEL_HOURS,
-  HOME_VILLAGE, GOOGLE_CLIENT_ID, TICKER_NEWS, BODY_COLORS, SPONSOR_URL, EVIDENCE_GUIDE, EVIDENCE_MB } from "./config.js";
+  HOME_VILLAGE, GOOGLE_CLIENT_ID, TICKER_NEWS, BODY_COLORS, SPONSOR_URL, SPONSOR_LINKS, EVIDENCE_GUIDE, EVIDENCE_MB } from "./config.js";
 import { MapRenderer, POI_STYLE, poiShown, drawPoiIcon, VEC_SCALE } from "./render.js";
 import { makeGeo, nearestArcade, polylineDist, pointInPoly, bbox, pointAlong, polyLength } from "./geo.js";
 import { drawSlime, drawBubble, roleIcon } from "./characters.js";
@@ -741,7 +741,7 @@ function update(dt, now) {
       vx = c * sx + s * sy; vy = -s * sx + c * sy;
     }
     // 跑的時候不要衝過頭
-    const spd = pl.running ? RUN_SPEED : WALK_SPEED;
+    const spd = !screen && S.moveTarget?.spd ? S.moveTarget.spd : pl.running ? RUN_SPEED : WALK_SPEED;
     const left = S.moveTarget && !screen ? Math.hypot(S.moveTarget.x - pl.x, S.moveTarget.y - pl.y) : Infinity;
     const stepLen = Math.min(spd * dt, left);
     pl.x += vx * stepLen; pl.y += vy * stepLen;
@@ -1151,6 +1151,7 @@ function draw3D(t) {
       const top = drawActor3D(ctx, { q: o.q, dir: o.dir, p3, scr, head: a.head, body: a.body, t: a.t, moving: a.moving, running: a.running,
         size: a.me ? 1.4 : 1.15, gift: Boolean(a.gift && !a.found), deco: a.me ? wornOf(S.progress) : null });
       tops.push({ a, top });
+      if (a.me) S.meTop = top;
       if (!a.me) S.tapNpc3d.push({ x: top.x, y: top.y + 10, n: a });
       continue;
     }
@@ -1705,7 +1706,8 @@ function openSponsor() {
   openSheet(`
     <h2>贊助</h2>
     <p>支持汐止巡守地圖持續更新。</p>
-    <a class="btn wide" id="spGo" href="${esc(SPONSOR_URL)}" target="_blank" rel="noopener noreferrer">前往贊助頁</a>
+    ${SPONSOR_LINKS.filter((l) => l.url).map((l) => `<a class="btn wide sp-go" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${l.amount ? `贊助 ${l.amount} 元` : "自己填金額"}</a>`).join("")}
+    <p class="muted">由綠界處理付款</p>
     <button class="btn wide alt" id="spClose">關閉</button>`);
   $("spClose").onclick = closeSheet;
 }
