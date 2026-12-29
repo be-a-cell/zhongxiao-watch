@@ -383,3 +383,22 @@ div.tel { cursor: default; }
 .vil-pick { width: 100%; font: inherit; font-size: 16px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; margin: 2px 0 4px; }
 
 .news-pin .news-slow { color: #c2410c; font-weight: bold; }
+
+/* 開發進度：投票賽跑 */
+.road-btn { margin: 4px 0 10px; }
+.road-rule { font-size: 14px; }
+.road-item { border: 2px solid #eadfca; border-radius: 12px; padding: 10px 12px; margin: 10px 0; background: #fffdf7; }
+.road-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.road-n { color: #b45309; font-size: 14px; white-space: nowrap; }
+.road-item .btn { margin-top: 8px; }
+.race { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+.race-start { font-size: 12px; color: #8a8170; white-space: nowrap; }
+.race-end { font-size: 20px; }
+.race-lane { position: relative; flex: 1; height: 26px; border-radius: 13px; background: repeating-linear-gradient(90deg, #f4ead2 0 14px, #efe3c4 14px 28px); border: 2px solid #e2d3ae; }
+.race-lane::after { content: ""; position: absolute; right: 0; top: 0; bottom: 0; width: 8px; border-radius: 0 11px 11px 0;
+  background: repeating-linear-gradient(0deg, #2b2d42 0 4px, #fff 4px 8px); }
+.race-runner { position: absolute; left: 0; top: 2px; width: 16px; height: 18px; margin-left: -2px; transform: translateX(-0%);
+  border-radius: 4px; background: linear-gradient(#f5d0a9 0 45%, #f59e0b 45%); box-shadow: 0 0 0 2px #2b2d42 inset;
+  transition: left 1.4s cubic-bezier(.3,.9,.4,1); animation: race-hop .45s infinite alternate; }
+.race-runner.me { background: linear-gradient(#f5d0a9 0 45%, #16a34a 45%); }
+@keyframes race-hop { to { top: -3px; } }

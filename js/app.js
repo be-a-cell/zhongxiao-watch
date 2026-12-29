@@ -1,4 +1,4 @@
-import { NEWS_PINNED, NEWS_PROGRESS, NEWS_UPDATES, CALL_GUIDE, APP_TITLE, CATEGORIES, FREQ_OPTIONS, ROLES, LOCAL_CONTACTS, NEAR_ALERT_M, ARCADE_ENTER_M, CALL_CHANNELS, RESOLVE_METHODS, RESOLVE_N, PERSON_ROLES, CANCEL_HOURS,
+import { NEWS_PINNED, NEWS_PROGRESS, ROADMAP, ROAD_SETTLE, NEWS_UPDATES, CALL_GUIDE, APP_TITLE, CATEGORIES, FREQ_OPTIONS, ROLES, LOCAL_CONTACTS, NEAR_ALERT_M, ARCADE_ENTER_M, CALL_CHANNELS, RESOLVE_METHODS, RESOLVE_N, PERSON_ROLES, CANCEL_HOURS,
   HOME_VILLAGE, GOOGLE_CLIENT_ID, TICKER_NEWS, BODY_COLORS, SPONSOR_URL, SPONSOR_LINKS, EVIDENCE_GUIDE, EVIDENCE_MB } from "./config.js";
 import { MapRenderer, POI_STYLE, poiShown, drawPoiIcon, VEC_SCALE } from "./render.js";
 import { buildGraph, findPath, trimPath, pathLength } from "./route.js";
@@ -3244,13 +3244,55 @@ function openNews() {
     <div class="news-pin"><b>📌 ${esc(NEWS_PINNED.title)}</b><p>${esc(NEWS_PINNED.text)}</p>
       <p class="news-slow">${esc(NEWS_PINNED.slow)}${SPONSOR_URL && !IS_APP ? "" : "（贊助準備中）"}</p>
       <div class="row">${NEWS_PINNED.links.map((l) => `<a class="btn alt" href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a>`).join("")}${SPONSOR_URL && !IS_APP ? `<button class="btn" id="nwSponsor">贊助催更</button>` : ""}</div></div>
-    <h3>開發進度</h3>
-    ${NEWS_PROGRESS.map((n) => `<div class="news-item"><b>${esc(n.title)}</b><span class="news-state">${esc(n.state)}</span><div class="muted" style="font-size:14px">${esc(n.text)}</div></div>`).join("")}
+    <button class="btn wide road-btn" id="nwRoad">🏁 開發進度・投票決定先做什麼</button>
     <h3>更新公告</h3>
     ${NEWS_UPDATES.map((n) => `<div class="news-item"><span class="muted">${md(n.date)}</span> <b>${esc(n.title)}</b><ul>${n.items.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>`).join("")}
     <button class="btn wide alt" id="nwClose">關閉</button>`, true);
   $("nwClose").onclick = closeSheet;
   if ($("nwSponsor")) $("nwSponsor").onclick = openSponsor;
+  $("nwRoad").onclick = () => openRoadmap();
+}
+
+// ---------- 開發進度：還沒開始做的系統，一人一票，票數到終點就開始做 ----------
+function nextSettle(now = new Date()) {
+  const y = now.getFullYear(), md = `${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const d = ROAD_SETTLE.find((x) => x >= md);
+  return d ? `${y}/${+d.slice(0, 2)}/${+d.slice(3)}` : `${y + 1}/${+ROAD_SETTLE[0].slice(0, 2)}/${+ROAD_SETTLE[0].slice(3)}`;
+}
+async function openRoadmap(counts) {
+  if (!counts) {
+    openSheet(`<h2>開發進度</h2><p class="muted">讀取票數中…</p>`, true);
+    try { counts = await api.roadCounts(); } catch { counts = {}; }
+    if ($("sheet").classList.contains("hidden")) return;
+  }
+  const mine = api.myRoadVote();
+  const list = ROADMAP.map((r) => ({ ...r, n: Math.max(0, +counts[r.id] || 0) })).sort((a, b) => b.n / b.goal - a.n / a.goal);
+  openSheet(`
+    <h2>開發進度</h2>
+    ${NEWS_PROGRESS.length ? `<h3>正在做</h3>${NEWS_PROGRESS.map((n) => `<div class="news-item"><b>${esc(n.title)}</b><span class="news-state">${esc(n.state)}</span><div class="muted" style="font-size:14px">${esc(n.text)}</div></div>`).join("")}` : ""}
+    <h3>投票中</h3>
+    <p class="muted road-rule">還沒開始做的系統。票數跑到終點就開始做；沒跑到的每半年結算一次，票最多的先做。一人一票，可以改投。<br>下次結算：${nextSettle()}</p>
+    ${list.map((r) => {
+      const pct = Math.min(100, (r.n / r.goal) * 100), me = mine === r.id;
+      return `<div class="road-item">
+        <div class="road-head"><b>${esc(r.title)}</b><span class="road-n">${r.n} / ${r.goal} 票</span></div>
+        <div class="muted" style="font-size:14px">${esc(r.text)}</div>
+        <div class="race"><span class="race-start">起點</span><div class="race-lane"><i class="race-runner${me ? " me" : ""}" data-pct="${pct}"></i></div><span class="race-end">🏁</span></div>
+        <button class="btn ${me ? "alt" : ""}" data-road="${esc(r.id)}" ${me ? "disabled" : ""}>${me ? "✓ 已投這項" : mine ? "改投這項" : "投一票"}</button>
+      </div>`;
+    }).join("")}
+    <button class="btn wide alt" id="rdBack">返回開發公告</button>`, true);
+  $("rdBack").onclick = openNews;
+  // 跑者從起點跑到目前的位置
+  requestAnimationFrame(() => requestAnimationFrame(() => document.querySelectorAll(".race-runner").forEach((el) => (el.style.left = el.dataset.pct + "%"))));
+  document.querySelectorAll("[data-road]").forEach((b) => (b.onclick = async () => {
+    b.disabled = true;
+    try {
+      const was = api.myRoadVote(), c = await api.roadVote(b.dataset.road);
+      toast(was ? "已改投" : "已投票，謝謝你", "#16a34a");
+      openRoadmap(c);
+    } catch (e) { b.disabled = false; toast("投票失敗：" + e.message); }
+  }));
 }
 
 // ---------- 常見問題：可以搜尋；有的直接打開對應的說明 ----------
@@ -3475,5 +3517,5 @@ async function devHooks() {
 window.__cw = S; // 方便除錯 / 測試
 window.__cwt = { openPerks, openPerk, openPerkForm, openPerkReport, loadPerks, perkFor, openCallGuide, openPet, touchPet, spawnPet, updatePets, dropPlayer, blockedAt, freeSpot, startRoute, stopRoute, planRoute, placeNpc, spawnNpcs, myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
   visibleReports, villageAt, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
-  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, openNews, openInfoFix, spawnGod, giveBless, updateGod, startTutorial, endTutorial, openTutMenu, openFaq, faqItems, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
+  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, openNews, openRoadmap, nextSettle, openInfoFix, spawnGod, giveBless, updateGod, startTutorial, endTutorial, openTutMenu, openFaq, faqItems, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
 init();

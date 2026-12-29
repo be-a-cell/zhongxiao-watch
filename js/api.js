@@ -364,6 +364,30 @@ const PERK_ACTS = "cw_perks_acts_v1";   // { "id:like": 1, "id:report": 1 }
 export const myPerks = () => readJson(PERK_MINE, []);
 export const perkActs = () => readJson(PERK_ACTS, {});
 export const PERK_REPORT_REASONS = ["不實", "重複", "廣告推銷", "不當內容", "其他"];
+// ---------- 開發投票：一人一票，可以改投 ----------
+const ROAD_MINE = "cw_road_vote_v1", ROAD_LOCAL = "cw_road_local_v1";
+export const myRoadVote = () => localStorage.getItem(ROAD_MINE) || "";
+export async function roadCounts() {
+  if (!API_URL) return readJson(ROAD_LOCAL, {});
+  const res = await fetch(`${API_URL}?action=roadmap&t=${Date.now()}`);
+  const d = await res.json();
+  if (!d.ok) throw new Error(d.error || "讀取失敗");
+  return d.counts || {};
+}
+export async function roadVote(id) {
+  let counts;
+  if (API_URL) counts = (await post({ action: "roadVote", anon: anonId(), id })).counts || {};
+  else {
+    counts = readJson(ROAD_LOCAL, {});
+    const was = myRoadVote();
+    if (was && counts[was]) counts[was]--;
+    counts[id] = (counts[id] || 0) + 1;
+    localStorage.setItem(ROAD_LOCAL, JSON.stringify(counts));
+  }
+  localStorage.setItem(ROAD_MINE, id);
+  return counts;
+}
+
 export async function listPerks() {
   if (!API_URL) return readJson(PERK_LOCAL, []);
   const res = await fetch(`${API_URL}?action=perks&t=${Date.now()}`);
