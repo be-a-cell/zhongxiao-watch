@@ -1,6 +1,7 @@
 import { APP_TITLE, CATEGORIES, FREQ_OPTIONS, ROLES, LOCAL_CONTACTS, NEAR_ALERT_M, ARCADE_ENTER_M, CALL_CHANNELS, RESOLVE_METHODS, RESOLVE_N, PERSON_ROLES, CANCEL_HOURS,
   HOME_VILLAGE, GOOGLE_CLIENT_ID, TICKER_NEWS, BODY_COLORS, SPONSOR_URL, SPONSOR_LINKS, EVIDENCE_GUIDE, EVIDENCE_MB } from "./config.js";
 import { MapRenderer, POI_STYLE, poiShown, drawPoiIcon, VEC_SCALE } from "./render.js";
+import { buildGraph, findPath, trimPath, pathLength } from "./route.js";
 import { makeGeo, nearestArcade, polylineDist, pointInPoly, bbox, pointAlong, polyLength } from "./geo.js";
 import { drawSlime, drawBubble, roleIcon } from "./characters.js";
 import { DECOS, SLOT_NAME, toggleDeco, wornOf, addZeal, unlockDecos, needText, zealWord, warmWord, pickEvent, choose, needItem, eventsLeft, EVENT_DAILY } from "./life.js";
@@ -503,6 +504,7 @@ function bindInput() {
     setView(next.id);
     toast(`視角：${next.name}`);
   };
+  $("routeX").onclick = () => stopRoute("已取消路線");
   $("pickCancel").onclick = () => { S.picking = false; $("pickHint").classList.add("hidden"); openReportForm(S.draft); };
   $("sheetBack").onclick = closeSheet;
 }
@@ -616,14 +618,29 @@ function nearRoads(x, y, R = 350) {
   return S.map.roads.filter((r) => r.n && ["residential", "tertiary", "unclassified", "living_street"].includes(r.k)
     && r.bb[2] > x - R && r.bb[0] < x + R && r.bb[3] > y - R && r.bb[1] < y + R && polyLength(r.pts) > 50);
 }
+// 每條路最多 2 個人，先放沒人的路；同一條路的兩個人分開站
+const NPC_PER_ROAD = 2, NPC_END_M = 8;
 function placeNpc(n, roads) {
-  const road = roads[Math.floor(Math.random() * roads.length)];
-  n.road = road; n.L = polyLength(road.pts); n.s = Math.random() * n.L;
+  const load = new Map();
+  for (const m of S.npcs) if (m !== n && m.road) load.set(m.road, (load.get(m.road) || 0) + 1);
+  let pool = roads.filter((r) => !load.get(r));
+  if (!pool.length) pool = roads.filter((r) => (load.get(r) || 0) < NPC_PER_ROAD);
+  if (!pool.length) pool = roads;
+  const road = pool[Math.floor(Math.random() * pool.length)];
+  n.road = road; n.L = polyLength(road.pts);
+  const other = S.npcs.find((m) => m !== n && m.road === road);
+  const lo = Math.min(NPC_END_M, n.L / 4), span = n.L - 2 * lo;
+  n.s = other ? lo + ((other.s - lo + span / 2 + (Math.random() - 0.5) * span * 0.2) % span + span) % span : lo + Math.random() * span;
 }
 function spawnNpcs() {
   const roads = nearRoads(S.player.x, S.player.y);
   if (!roads.length) return;
-  for (let i = 0; i < 9; i++) {
+  // 每條路隨機 0–2 個路人，總數最多 9 個
+  const order = roads.slice().sort(() => Math.random() - 0.5);
+  let want = 0;
+  for (const r of order) { want += [0, 1, 1, 2][Math.floor(Math.random() * 4)]; if (want >= 9) break; }
+  want = Math.max(1, Math.min(9, want, roads.length * NPC_PER_ROAD));
+  for (let i = 0; i < want; i++) {
     const role = ROLES[i % ROLES.length];
     const n = {
       dir: Math.random() < 0.5 ? 1 : -1, speed: 1 + Math.random() * 0.6,
@@ -692,7 +709,8 @@ function updateNpcs(dt) {
     else {
       n.moving = true;
       n.s += n.dir * n.speed * dt;
-      if (n.s < 0 || n.s > n.L) { n.dir *= -1; n.s = Math.max(0, Math.min(n.L, n.s)); n.pause = 1 + Math.random() * 3; }
+      const lo = Math.min(NPC_END_M, n.L / 4);   // 不走到路口，免得大家擠在路口
+      if (n.s < lo || n.s > n.L - lo) { n.dir *= -1; n.s = Math.max(lo, Math.min(n.L - lo, n.s)); n.pause = 1 + Math.random() * 3; }
     }
     const p = pointAlong(n.road.pts, n.s);
     n.x = p.x; n.y = p.y;
@@ -792,7 +810,14 @@ function update(dt, now) {
       if (S.mode === "gps" && navigator.vibrate) navigator.vibrate(isAlarm(r) ? [80, 60, 80] : 80);
     } else if (d > NEAR_ALERT_M * 2) S.alerted.delete(r.id);
   }
-  if (S.route && Math.hypot(S.route.x - pl.x, S.route.y - pl.y) < 10) { toast("已抵達"); S.route = null; }
+  if (S.route) {
+    if (Math.hypot(S.route.x - pl.x, S.route.y - pl.y) < 10) stopRoute("已抵達");
+    else {
+      const off = trimPath(S.route.pts, pl.x, pl.y);
+      if (S.route.road && off > 25 && now - S.route.at > 2000) planRoute();   // 走偏了：重新找路
+      if (now - (S.route.barAt || 0) > 500) { S.route.barAt = now; showRouteBar(); }
+    }
+  }
 
   updateNpcs(dt);
   updateFlowers(now);
@@ -903,10 +928,15 @@ function render(now) {
 
   // 導引線
   if (S.route) {
-    const a = sc(S.player.x, S.player.y), b = sc(S.route.x, S.route.y);
-    ctx.save(); ctx.setLineDash([6, 6]); ctx.lineDashOffset = -t * 20;
-    ctx.strokeStyle = "#2563eb"; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.restore();
+    ctx.save(); ctx.lineCap = "round"; ctx.lineJoin = "round";
+    ctx.beginPath();
+    S.route.pts.forEach((p, i) => { const q = i ? sc(p.x, p.y) : sc(S.player.x, S.player.y); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); });
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 9; ctx.stroke();
+    ctx.strokeStyle = S.route.road ? "#1a73e8" : "rgba(26,115,232,0.5)"; ctx.lineWidth = 5.5; ctx.stroke();
+    const b = sc(S.route.x, S.route.y);
+    ctx.fillStyle = "#2563eb"; ctx.strokeStyle = "#fff"; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(b.x, b.y, 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.restore();
   }
   if (S.moveTarget) {
     const m = sc(S.moveTarget.x, S.moveTarget.y);
@@ -1698,7 +1728,7 @@ function openPoi(poi) {
       <button class="btn alt" id="pClose">關閉</button>
     </div>`);
   drawPoiIcon($("pIcon").getContext("2d"), poi.k, 12, 12, 10);
-  $("pGo").onclick = () => { S.route = { x: poi.x, y: poi.y }; S.follow = true; closeSheet(); };
+  $("pGo").onclick = () => startRoute(poi.x, poi.y, poi.n);
   $("pClose").onclick = closeSheet;
 }
 
@@ -1710,6 +1740,39 @@ function openSponsor() {
     <p class="muted">由綠界處理付款</p>
     <button class="btn wide alt" id="spClose">關閉</button>`);
   $("spClose").onclick = closeSheet;
+}
+
+// ---------- 路線指引：沿著道路走 ----------
+// 先載入起點到目的地之間的地圖分塊，再用目前的道路建路網
+async function planRoute() {
+  const R = S.route; if (!R || R.planning) return;
+  R.planning = true; R.at = performance.now();
+  const P = S.player, m = 250;
+  try { await S.r.loadArea(Math.min(P.x, R.x) - m, Math.min(P.y, R.y) - m, Math.max(P.x, R.x) + m, Math.max(P.y, R.y) + m, 0); } catch { /* 沒網路：用已載入的路 */ }
+  R.planning = false;
+  if (S.route !== R) return;
+  if (!S.graph || S.graphV !== S.r.version) { S.graph = buildGraph(S.map.roads); S.graphV = S.r.version; }
+  const p = findPath(S.graph, S.player.x, S.player.y, R.x, R.y);
+  if (p) { R.pts = p.pts; R.road = true; }
+  R.at = performance.now();
+  showRouteBar();
+}
+function startRoute(x, y, name) {
+  S.route = { x, y, name: name || "目的地", pts: [{ x: S.player.x, y: S.player.y }, { x, y }], road: false, at: 0 };
+  S.follow = true; closeSheet(); showRouteBar();
+  return planRoute();
+}
+function stopRoute(msg) {
+  S.route = null;
+  $("routeBar").classList.add("hidden"); document.body.classList.remove("routing");
+  if (msg) toast(msg);
+}
+const fmtDist = (m) => m < 1000 ? `${Math.max(10, Math.round(m / 10) * 10)} 公尺` : `${(m / 1000).toFixed(1)} 公里`;
+function showRouteBar() {
+  const R = S.route; if (!R) return;
+  $("routeName").textContent = `${R.name} 路線引導中`;
+  $("routeDist").textContent = `約 ${fmtDist(pathLength(R.pts))}`;
+  $("routeBar").classList.remove("hidden"); document.body.classList.add("routing");
 }
 
 // 這一里的里長與管區派出所
@@ -1729,9 +1792,8 @@ function openContacts(v) {
     ${telRow("緊急報案", "110")}
     ${pol ? `<button class="btn alt" id="cPolice">帶我去派出所</button>` : ""}
     <button class="btn wide alt" id="cClose">關閉</button>`);
-  const go = (p) => { S.route = { x: p.x, y: p.y }; S.follow = true; closeSheet(); };
-  if ($("cChief")) $("cChief").onclick = () => go(chief);
-  if ($("cPolice")) $("cPolice").onclick = () => go(pol);
+  if ($("cChief")) $("cChief").onclick = () => startRoute(chief.x, chief.y, `${v}辦公處`);
+  if ($("cPolice")) $("cPolice").onclick = () => startRoute(pol.x, pol.y, st?.n || "派出所");
   $("cClose").onclick = closeSheet;
 }
 
@@ -1758,7 +1820,7 @@ function openPlace(poi) {
       <button class="btn alt" id="pClose">關閉</button>
     </div>`);
   drawPoiIcon($("pIcon").getContext("2d"), poi.k, 12, 12, 10);
-  $("pGo").onclick = () => { S.route = { x: poi.x, y: poi.y }; S.follow = true; closeSheet(); };
+  $("pGo").onclick = () => startRoute(poi.x, poi.y, poi.n);
   $("pClose").onclick = closeSheet;
 }
 
@@ -2348,7 +2410,7 @@ function openDetail(r) {
     $("dEvAdd").onclick = () => $("dEvFile").click();
     $("dEvFile").onchange = () => { const f = $("dEvFile").files[0]; if (f) uploadEvidence(r, f); };
   }
-  $("dGo").onclick = () => { S.route = { x: r.x, y: r.y }; S.follow = true; closeSheet(); };
+  $("dGo").onclick = () => startRoute(r.x, r.y, `${CAT[r.cat]?.name || "回報"}地點`);
   if ($("dCalls")) $("dCalls").onclick = () => openCallLog(r);
   let armed = false;
   if (mine) $("dCancel").onclick = async () => {
@@ -2765,7 +2827,7 @@ async function devHooks() {
 }
 
 window.__cw = S; // 方便除錯 / 測試
-window.__cwt = { myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
+window.__cwt = { startRoute, stopRoute, planRoute, placeNpc, spawnNpcs, myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
   visibleReports, villageAt, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
   policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, startTutorial, endTutorial, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
 init();

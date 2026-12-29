@@ -286,3 +286,17 @@ ul.plates li b { font-family: ui-monospace, monospace; letter-spacing: 1px; }
 .ev-gift { color: #db2777; font-size: 15px; }
 .notes div { display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px dashed var(--line); font-size: 14px; }
 .notes small { color: #94a3b8; flex: none; }
+
+/* 路線指引：畫面上方，右邊 ✕ 取消 */
+#routeBar {
+  position: fixed; z-index: 6; left: 50%; transform: translateX(-50%);
+  top: calc(env(safe-area-inset-top) + 92px + var(--tk));
+  display: flex; align-items: center; gap: 10px; max-width: 92vw;
+  background: #2563eb; color: #fff; padding: 7px 8px 7px 14px; border-radius: 14px;
+  box-shadow: 0 3px 10px rgba(0,0,0,0.25); font-size: 14px;
+}
+#routeBar > div { display: flex; flex-direction: column; min-width: 0; }
+#routeBar b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#routeDist { font-size: 12px; opacity: 0.85; }
+#routeX { flex: none; width: 30px; height: 30px; border: 0; border-radius: 50%; background: rgba(255,255,255,0.2); color: #fff; font-size: 15px; }
+body.routing #arcadeBanner, body.routing #pickHint { top: calc(env(safe-area-inset-top) + 146px + var(--tk)); }
