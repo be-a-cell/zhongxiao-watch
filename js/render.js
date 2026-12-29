@@ -17,7 +17,7 @@ const MAX_CHUNKS = 160;            // 最多留幾個分塊在記憶體
 
 // 地標圖示：重要地標（學校、醫療、愛心商店、警察、里辦）縮小地圖時也顯示
 export const POI_STYLE = {
-  school: { color: "#2563eb", name: "學校", key: true },
+  school: { color: "#2563eb", name: "學校", ch: "文", key: true },
   clinic: { color: "#dc2626", name: "醫療（醫院、診所、藥局）", key: true },
   care: { color: "#ec4899", name: "愛心商店（便利商店）", key: true },
   police: { color: "#1e3a8a", name: "派出所", key: true, always: true },
@@ -43,10 +43,10 @@ export function poiShown(p, s) {
 export function drawPoiIcon(ctx, k, x, y, r = 9) {
   const st = POI_STYLE[k] || { color: "#94a3b8", ch: "•" };
   ctx.save();
+  const u = r / 9;
   ctx.fillStyle = st.color; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
   ctx.fillStyle = "#fff"; ctx.strokeStyle = "#fff";
-  const u = r / 9;
   if (k === "clinic") {                     // 十字
     ctx.fillRect(x - 1.6 * u, y - 5 * u, 3.2 * u, 10 * u);
     ctx.fillRect(x - 5 * u, y - 1.6 * u, 10 * u, 3.2 * u);
@@ -56,14 +56,10 @@ export function drawPoiIcon(ctx, k, x, y, r = 9) {
     ctx.bezierCurveTo(x - 7 * u, y - 1 * u, x - 3.5 * u, y - 6.5 * u, x, y - 2.5 * u);
     ctx.bezierCurveTo(x + 3.5 * u, y - 6.5 * u, x + 7 * u, y - 1 * u, x, y + 4.5 * u);
     ctx.fill();
-  } else if (k === "school" || k === "community") {  // 房子（學校加旗子）
+  } else if (k === "community") {          // 房子
     ctx.beginPath(); ctx.moveTo(x - 5.5 * u, y - 0.5 * u); ctx.lineTo(x, y - 5 * u); ctx.lineTo(x + 5.5 * u, y - 0.5 * u); ctx.fill();
     ctx.fillRect(x - 4 * u, y - 0.5 * u, 8 * u, 5 * u);
     ctx.fillStyle = st.color; ctx.fillRect(x - 1.2 * u, y + 1.5 * u, 2.4 * u, 3 * u);
-    if (k === "school") {
-      ctx.fillStyle = "#fff"; ctx.fillRect(x + 3 * u, y - 7.5 * u, 0.9 * u, 4 * u);
-      ctx.beginPath(); ctx.moveTo(x + 3.9 * u, y - 7.5 * u); ctx.lineTo(x + 6.5 * u, y - 6.5 * u); ctx.lineTo(x + 3.9 * u, y - 5.5 * u); ctx.fill();
-    }
   } else if (k === "police") {              // 星
     ctx.beginPath();
     for (let i = 0; i < 10; i++) {

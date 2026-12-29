@@ -1,4 +1,4 @@
-import { NEWS_PINNED, NEWS_PROGRESS, ROADMAP, ROAD_SETTLE, NEWS_UPDATES, CALL_GUIDE, APP_TITLE, CATEGORIES, FREQ_OPTIONS, ROLES, LOCAL_CONTACTS, NEAR_ALERT_M, ARCADE_ENTER_M, CALL_CHANNELS, RESOLVE_METHODS, RESOLVE_N, PERSON_ROLES, CANCEL_HOURS,
+import { TICKER_TIPS, NEWS_PINNED, NEWS_PROGRESS, ROADMAP, ROAD_SETTLE, NEWS_UPDATES, CALL_GUIDE, APP_TITLE, CATEGORIES, FREQ_OPTIONS, ROLES, LOCAL_CONTACTS, NEAR_ALERT_M, ARCADE_ENTER_M, CALL_CHANNELS, RESOLVE_METHODS, RESOLVE_N, PERSON_ROLES, CANCEL_HOURS,
   HOME_VILLAGE, GOOGLE_CLIENT_ID, TICKER_NEWS, BODY_COLORS, SPONSOR_URL, SPONSOR_LINKS, EVIDENCE_GUIDE, EVIDENCE_MB } from "./config.js";
 import { MapRenderer, POI_STYLE, poiShown, drawPoiIcon, VEC_SCALE } from "./render.js";
 import { buildGraph, findPath, trimPath, pathLength } from "./route.js";
@@ -3477,18 +3477,29 @@ function openPrivacy() {
 }
 
 // ---------- 跑馬燈：最新消息在前，接著輪播各類問題怎麼處理 ----------
+// 跑馬燈：公告先播，之後「回報教學 → 好康 → 使用小秘訣」輪流（沒有好康就跳過）
 export function tickerItems() {
   const news = TICKER_NEWS.filter((n) => n && n.text).map((n) => ({ text: "📢 " + n.text, url: n.url || "" }));
-  const tips = CATEGORIES.filter((c) => c.id !== "other").map((c) => ({ text: `發現${c.name}怎麼辦？${c.tips}`, cat: c.id }));
-  return [...news, ...tips];
+  const guide = CATEGORIES.filter((c) => c.id !== "other").map((c) => ({ text: `發現${c.name}怎麼辦？${c.tips}`, cat: c.id }));
+  const t = today();
+  const perks = (S.perks || []).filter((p) => (p.end || p.date || "9999") >= t).slice(0, 12).map((p) => ({
+    text: `🎁 好康：${p.title}（${p.date ? `${+p.date.slice(5, 7)}/${+p.date.slice(8, 10)}` : ""}${p.date && p.end && p.end !== p.date ? ` – ${+p.end.slice(5, 7)}/${+p.end.slice(8, 10)}` : ""}${p.place ? "・" + p.place : ""}）`, perk: p.id }));
+  const tips = TICKER_TIPS.map((x) => ({ text: "💡 小秘訣：" + x }));
+  const out = [...news], n = Math.max(guide.length, tips.length);
+  for (let i = 0; i < n; i++) {
+    out.push(guide[i % guide.length]);
+    if (perks.length) out.push(perks[i % perks.length]);
+    out.push(tips[i % tips.length]);
+  }
+  return out;
 }
 function startTicker() {
   const box = $("ticker"), el = $("tickerText");
   if (!box || !el) return;
-  const items = tickerItems();
-  if (!items.length) { box.classList.add("hidden"); return; }
+  if (!tickerItems().length) { box.classList.add("hidden"); return; }
   let i = 0;
   const show = () => {
+    const items = tickerItems();   // 每次重算：好康讀到之後就會出現
     const it = items[i % items.length];
     S.tickerItem = it;
     el.textContent = it.text;
@@ -3505,6 +3516,7 @@ function startTicker() {
     const it = S.tickerItem; if (!it) return;
     if (it.url) window.open(it.url, "_blank", "noopener");
     else if (it.cat) openGuide(CAT[it.cat]);
+    else if (it.perk) { const p = (S.perks || []).find((x) => x.id === it.perk); if (p) openPerk(p); }
   };
   show();
 }
