@@ -203,6 +203,27 @@ export const CATEGORIES = [
 // text 是內容；有 url 點了會開網頁。例：{ text: "1/18（六）忠孝里淨街活動，早上 9 點里辦公處集合", url: "" }
 export const TICKER_NEWS = [];
 
+// 開發公告（選單最上面）：置頂是工作室與聯絡管道（不放 email），下面是開發進度與更新公告。
+// 新增更新時加在 NEWS_UPDATES 最前面，id 要不一樣：選單會出現小紅點。
+export const NEWS_PINNED = {
+  title: "Leafbyte 工作室",
+  text: "汐止巡守地圖是 Leafbyte 工作室獨立開發的社區小遊戲。有建議、發現問題或想參加測試，歡迎到論壇留言；開發日常放在 IG。",
+  links: [
+    { label: "Google 群組論壇", url: "https://groups.google.com/g/leafbyte-beta" },
+    { label: "IG @leafbyte.studio", url: "https://www.instagram.com/leafbyte.studio/" },
+  ],
+};
+export const NEWS_PROGRESS = [
+  { title: "寵物系統", state: "規劃中", text: "養一隻自己的貓或狗，帶牠一起巡守。還沒開始做。" },
+  { title: "贊助", state: "準備中", text: "金流申請中，開好後會放在選單。" },
+];
+export const NEWS_UPDATES = [
+  { id: "u20261229c", date: "2026-12-29", title: "土地公與新衣服", items: ["廟附近有機會遇到土地公，給你財運或健康的祝福。", "背包分成頭、臉、手、衣服、褲子、鞋子，新增 9 件衣服褲子鞋子。", "第一人稱走近貓狗和居民不會再消失。"] },
+  { id: "u20261229b", date: "2026-12-29", title: "該打哪裡更新", items: ["依官方資料重新整理 110、派出所、上網檢舉、路霸、1999 和其他專線。", "違停上網檢舉改成現行規定。"] },
+  { id: "u20261229a", date: "2026-12-29", title: "新手教學與常見問題", items: ["新手教學分成五段，字放大。", "選單新增常見問題，可以搜尋。", "好康可以按「我想參加」，自己發布的可以編輯。"] },
+  { id: "u20261228", date: "2026-12-28", title: "好康逗相報", items: ["右上「好康」：各里的活動、市集、校慶。", "大家可以自己發布，審查後上架；可以按愛心、檢舉。"] },
+];
+
 // 該打哪裡：110、派出所、上網檢舉、1999 的使用時機
 export const CALL_GUIDE = [
   { title: "打 110（正在發生、要警察馬上到，最優先）", when: [

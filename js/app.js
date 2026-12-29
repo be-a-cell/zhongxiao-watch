@@ -1,4 +1,4 @@
-import { CALL_GUIDE, APP_TITLE, CATEGORIES, FREQ_OPTIONS, ROLES, LOCAL_CONTACTS, NEAR_ALERT_M, ARCADE_ENTER_M, CALL_CHANNELS, RESOLVE_METHODS, RESOLVE_N, PERSON_ROLES, CANCEL_HOURS,
+import { NEWS_PINNED, NEWS_PROGRESS, NEWS_UPDATES, CALL_GUIDE, APP_TITLE, CATEGORIES, FREQ_OPTIONS, ROLES, LOCAL_CONTACTS, NEAR_ALERT_M, ARCADE_ENTER_M, CALL_CHANNELS, RESOLVE_METHODS, RESOLVE_N, PERSON_ROLES, CANCEL_HOURS,
   HOME_VILLAGE, GOOGLE_CLIENT_ID, TICKER_NEWS, BODY_COLORS, SPONSOR_URL, SPONSOR_LINKS, EVIDENCE_GUIDE, EVIDENCE_MB } from "./config.js";
 import { MapRenderer, POI_STYLE, poiShown, drawPoiIcon, VEC_SCALE } from "./render.js";
 import { buildGraph, findPath, trimPath, pathLength } from "./route.js";
@@ -119,6 +119,7 @@ async function init() {
   await refreshReports();
   refreshSocial();
   loadPerks();
+  newsDot();
   const h = location.hash.slice(1).split(",");
   if (h.includes("demo") && !api.isOnline()) {
     if (h.includes("detail") && S.reports[0]) openDetail(S.reports[0]);
@@ -1781,6 +1782,7 @@ function chooseEvent(n, ev, o) {
 function openMenu() {
   openSheet(`
     <h2>選單</h2>
+    <button class="menu-item" id="mNews">開發公告${newsNew() ? '<i class="dot-new"></i>' : ""}</button>
     <button class="menu-item" id="mFaq">常見問題（遇到狀況怎麼辦）</button>
     <button class="menu-item" id="mWhisper">悄悄話</button>
     <button class="menu-item" id="mInviteM">邀請好友</button>
@@ -1797,6 +1799,7 @@ function openMenu() {
     <button class="btn wide alt" id="mClose">關閉</button>
     <p class="menu-foot">Leafbyte 工作室 獨立開發</p>`, true);
   $("mFaq").onclick = () => openFaq();
+  $("mNews").onclick = openNews;
   $("mWhisper").onclick = () => openWhisper();
   $("mInviteM").onclick = openInvite;
   if ($("mSponsor")) $("mSponsor").onclick = openSponsor;
@@ -3194,6 +3197,26 @@ function openPerkRejected(d, reason) {
   $("prClose").onclick = closeSheet;
 }
 
+// ---------- 開發公告：置頂工作室與論壇、IG；開發進度；更新公告 ----------
+const NEWS_SEEN = "cw_news_seen_v1";
+const newsNew = () => NEWS_UPDATES.length && localStorage.getItem(NEWS_SEEN) !== NEWS_UPDATES[0].id;
+function newsDot() { $("menuDot")?.classList.toggle("hidden", !newsNew()); }
+function openNews() {
+  if (NEWS_UPDATES.length) localStorage.setItem(NEWS_SEEN, NEWS_UPDATES[0].id);
+  newsDot();
+  const md = (d) => `${+d.slice(5, 7)}/${+d.slice(8, 10)}`;
+  openSheet(`
+    <h2>開發公告</h2>
+    <div class="news-pin"><b>📌 ${esc(NEWS_PINNED.title)}</b><p>${esc(NEWS_PINNED.text)}</p>
+      <div class="row">${NEWS_PINNED.links.map((l) => `<a class="btn alt" href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a>`).join("")}</div></div>
+    <h3>開發進度</h3>
+    ${NEWS_PROGRESS.map((n) => `<div class="news-item"><b>${esc(n.title)}</b><span class="news-state">${esc(n.state)}</span><div class="muted" style="font-size:14px">${esc(n.text)}</div></div>`).join("")}
+    <h3>更新公告</h3>
+    ${NEWS_UPDATES.map((n) => `<div class="news-item"><span class="muted">${md(n.date)}</span> <b>${esc(n.title)}</b><ul>${n.items.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>`).join("")}
+    <button class="btn wide alt" id="nwClose">關閉</button>`, true);
+  $("nwClose").onclick = closeSheet;
+}
+
 // ---------- 常見問題：可以搜尋；有的直接打開對應的說明 ----------
 function faqItems() {
   return [
@@ -3416,5 +3439,5 @@ async function devHooks() {
 window.__cw = S; // 方便除錯 / 測試
 window.__cwt = { openPerks, openPerk, openPerkForm, openPerkReport, loadPerks, perkFor, openCallGuide, openPet, touchPet, spawnPet, updatePets, dropPlayer, blockedAt, freeSpot, startRoute, stopRoute, planRoute, placeNpc, spawnNpcs, myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
   visibleReports, villageAt, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
-  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, spawnGod, giveBless, updateGod, startTutorial, endTutorial, openTutMenu, openFaq, faqItems, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
+  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, openNews, spawnGod, giveBless, updateGod, startTutorial, endTutorial, openTutMenu, openFaq, faqItems, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
 init();

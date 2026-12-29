@@ -365,3 +365,16 @@ div.tel { cursor: default; }
 .bag-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 10px 0 8px; }
 .bag-tabs .seg { padding: 8px 4px; font-size: 15px; }
 .deco-grid { display: flex; flex-wrap: wrap; gap: 6px; min-height: 44px; }
+
+/* 開發公告 */
+#btnMenu { position: relative; }
+#menuDot { position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: #f97316; }
+.menu-item .dot-new { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #f97316; margin-left: 6px; vertical-align: middle; }
+.news-pin { background: #fff7ed; border: 1px solid #fed7aa; border-radius: 12px; padding: 10px 12px; margin: 6px 0 12px; }
+.news-pin b { display: block; margin-bottom: 4px; }
+.news-pin p { margin: 0 0 8px; line-height: 1.6; }
+.news-pin .row { gap: 8px; flex-wrap: wrap; }
+.news-item { border-bottom: 1px solid var(--line); padding: 8px 2px; }
+.news-item .muted { font-size: 12px; }
+.news-item ul { margin: 4px 0 0; padding-left: 18px; line-height: 1.6; }
+.news-state { font-size: 12px; background: #e0f2fe; color: #0369a1; border-radius: 6px; padding: 1px 6px; margin-left: 6px; }
