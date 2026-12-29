@@ -1375,7 +1375,7 @@ function track(event, opts) {
   updateWho();
   scheduleSync();
 }
-// 積極度、暖心值到了拿到的裝飾
+// 積極度、親近值到了拿到的裝飾
 function showUnlocked(list) {
   for (const d of list || []) {
     const msg = `${d.icon} 拿到裝飾：${d.name}（${needText(d)}）`;
@@ -1572,7 +1572,7 @@ function openMissions() {
         <div class="xp"><i style="width:${Math.round(L.ratio * 100)}%"></i></div>
         <span class="muted">${S.progress.points} 經驗${L.to ? `・再 ${L.to - S.progress.points} 升到 ${esc(LV[L.lv].name)}` : "・最高等級"}</span>
         <div class="stat" id="mZeal"><span>積極度</span><b>${zeal}</b><small>${esc(zealWord(zeal))}</small></div>
-        <div class="stat" id="mWarm"><span>暖心值</span><b>${warm}</b><small>${esc(warmWord(warm))}</small></div>
+        <div class="stat" id="mWarm"><span>親近值</span><b>${warm}</b><small>${esc(warmWord(warm))}</small></div>
       </div>
     </div>
     <h3>每日任務</h3>
@@ -1580,7 +1580,7 @@ function openMissions() {
     <h3>${esc(roleOf().name)}任務</h3>
     ${ms.filter((m) => !m.id.startsWith("d_")).map(row).join("")}
     <p class="muted" style="margin-top:10px">登入 +${POINTS.login}・回報 +${POINTS.report}・平安 +${POINTS.safe}・關注或我也遇到 +${POINTS.confirm}・通報 +${POINTS.call}・改善 +${POINTS.resolve}・完成任務 +${POINTS.mission}</p>
-    <p class="muted">積極度：回報、通報、改善、平安、關注，以及路上事件主動處理。暖心值：路上幫助別人。</p>
+    <p class="muted">積極度：回報、通報、改善、平安、關注，以及路上事件主動處理。親近值：路上幫助別人。</p>
     ${myNotes().length ? `<h3>最近</h3><div class="notes">${myNotes().slice(0, 5).map((n) => `<div><span>${esc(n.text)}</span><small>${fmtTime(n.at)}</small></div>`).join("")}</div>` : ""}
     <button class="btn wide" id="mInvite">邀請好友</button>
     <h3>${esc(roleOf().name)}等級</h3>
@@ -1611,7 +1611,7 @@ function openBag(tab) {
     <div class="deco-grid">${DECOS.filter((d) => d.slot === tab).map((d) => owned.includes(d.id)
       ? `<button class="deco ${worn[tab] === d.id ? "sel" : ""}" data-deco="${d.id}"><b>${d.icon}</b>${esc(d.name)}</button>`
       : `<span class="deco lock"><b>${d.need ? d.icon : "？"}</b>${d.need ? esc(needText(d)) : "還沒拿到"}</span>`).join("")}</div>
-    <p class="muted">點一下穿上，再點一下脫下。頭上有星星的居民會送；積極度、暖心值到了也會拿到。</p>
+    <p class="muted">點一下穿上，再點一下脫下。頭上有星星的居民會送；積極度、親近值到了也會拿到。</p>
     <h3>物品</h3>
     ${bagHtml()}
     <button class="btn wide alt" id="bBack">回任務</button>`, true);
@@ -1760,7 +1760,7 @@ function chooseEvent(n, ev, o) {
   const L = levelOf(S.progress.points, S.profile.role);
   if (L.lv > before) showLevelUp(L);
   updateWho(); scheduleSync();
-  const gains = [r.exp ? `+${r.exp} 經驗` : "", r.warm ? `暖心 +${r.warm}` : "", r.zeal ? `積極 +${r.zeal}` : ""].filter(Boolean).join("・");
+  const gains = [r.exp ? `+${r.exp} 經驗` : "", r.warm ? `親近 +${r.warm}` : "", r.zeal ? `積極 +${r.zeal}` : ""].filter(Boolean).join("・");
   showUnlocked(r.unlocked);
   if (r.gift) addNote("🌼 路上幫忙，對方送你一朵小花");
   openSheet(`
@@ -1989,7 +1989,7 @@ function touchPet(pet, how) {
   S.bubble = { npc: pet, text: how === "feed" ? (cat ? "（吃得好香）" : "（狼吞虎嚥）") : cat ? "呼嚕呼嚕～" : "汪！", until: now + dur * 1000 };
   saveProgress(S.progress); scheduleSync();
   setTimeout(() => {
-    const gains = [r.exp ? `+${r.exp} 經驗` : "", r.warm ? `暖心 +${r.warm}` : ""].filter(Boolean).join("・");
+    const gains = [r.exp ? `+${r.exp} 經驗` : "", r.warm ? `親近 +${r.warm}` : ""].filter(Boolean).join("・");
     toast(`${cat ? "🐱" : "🐶"} ${k.name}很開心${gains ? `（${gains}）` : ""}`, "#e11d48");
     const L = levelOf(S.progress.points, S.profile?.role);
     if (L.lv > before) showLevelUp(L);
@@ -3268,7 +3268,7 @@ function faqItems() {
     { q: "好康的消息不實怎麼辦？", a: "在那一則按「檢舉這則」。檢舉後先從你的手機下架；5 個人檢舉就全部下架，由管理者確認。確認不實，發布的人不能再發布，檢舉的人加經驗。" },
     { q: "「我想參加」是什麼？", a: "讓發布的人知道大概有多少人想來。這不是報名，要報名請看活動內容。" },
     { q: "經驗值和等級怎麼拿？", a: "完成右上「任務」裡的每日任務、回報、幫忙確認別人的回報，都會加經驗值，累積就會升級。" },
-    { q: "暖心值是什麼？", a: "幫助路上的居民、送小花給別人，會加暖心值。不理他們不會扣分。" },
+    { q: "親近值是什麼？", a: "幫助路上的居民、送小花給別人，會加親近值。不理他們不會扣分。" },
     { q: "圖示代表什麼？", go: openIcons, btn: "看圖示說明" },
     { q: "誰做的？要怎麼支持？", a: "這是 Leafbyte 工作室獨立開發的，沒有公司或政府經費。" + (SPONSOR_URL ? "選單裡的「贊助」可以支持我們。" : "贊助管道準備中，開好後會放在選單裡。") },
   ];

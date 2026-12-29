@@ -1,4 +1,4 @@
-// 居民生活：裝飾（送禮的居民會給）、路上的小事件（2～3 個選項）、積極度與暖心值。
+// 居民生活：裝飾（送禮的居民會給）、路上的小事件（2～3 個選項）、積極度與親近值。
 // 都存在本機進度裡（跟經驗一起同步）。
 
 // 裝飾：slot = head（頭）、face（臉）、hand（手）、top（衣服）、pants（褲子）、shoes（鞋子），同一個位置一次一件
@@ -19,13 +19,13 @@ export const DECOS = [
   { id: "sneaker", name: "白球鞋", slot: "shoes", icon: "👟" },
   { id: "boots", name: "雨鞋", slot: "shoes", icon: "🥾" },
   { id: "slipper", name: "藍白拖", slot: "shoes", icon: "🩴" },
-  // 積極度、暖心值到了就拿到
+  // 積極度、親近值到了就拿到
   { id: "heart", name: "愛心髮夾", slot: "head", icon: "💗", need: { warm: 15 } },
   { id: "wreath", name: "花圈", slot: "head", icon: "🌸", need: { warm: 50 } },
   { id: "torch", name: "手電筒", slot: "hand", icon: "🔦", need: { zeal: 30 } },
   { id: "mega", name: "大聲公", slot: "hand", icon: "📣", need: { zeal: 80 } },
 ];
-export const needText = (d) => d.need ? (d.need.warm ? `暖心值 ${d.need.warm}` : `積極度 ${d.need.zeal}`) : "";
+export const needText = (d) => d.need ? (d.need.warm ? `親近值 ${d.need.warm}` : `積極度 ${d.need.zeal}`) : "";
 // 數值到了的裝飾放進背包；回傳這次新拿到的
 export function unlockDecos(p) {
   ensure(p);
@@ -156,7 +156,7 @@ export const EVENTS = [
     { text: "不理他", result: "他只好在旁邊等。" },
   ] },
 ];
-export const GIFT_BACK = 0.3;   // 幫了忙（暖心 2 以上）對方送小花的機率
+export const GIFT_BACK = 0.3;   // 幫了忙（親近 2 以上）對方送小花的機率
 export const EVENT = Object.fromEntries(EVENTS.map((e) => [e.id, e]));
 
 export function pickEvent(rand = Math.random) { return EVENTS[Math.floor(rand() * EVENTS.length)]; }
