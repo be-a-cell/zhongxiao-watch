@@ -10,7 +10,7 @@ export function levelsFor(roleId) {
 }
 export const LEVELS = levelsFor("resident");
 export const POINTS = { login: 3, report: 5, safe: 2, confirm: 2, call: 3, resolve: 5, mission: 10,
-  flower: 2, share: 2, invite: 15, pick: 3, picked: 3, perk: 5, perkOk: 10, perkReport: 5 };
+  flower: 2, share: 2, invite: 15, pick: 3, picked: 3, perk: 5, perkOk: 10, perkReport: 5, infoFix: 3 };
 
 // 每個角色都有的每日任務（其餘依角色不同，見 config.js）
 export const DAILY = [
@@ -84,7 +84,7 @@ export function record(p, roleId, event, opts = {}) {
   else if (event === "resolve") { add("resolve"); gain("resolve"); }
   else if (event === "flower") { add("flower"); gain("flower"); }
   else if (event === "share") { if (c.share) return { finished: [], levelUp: null }; add("share"); gain("share"); }   // 分享每天算一次
-  else if (["invite", "pick", "picked", "perk", "perkOk", "perkReport"].includes(event)) { add(event); gain(event); }
+  else if (["invite", "pick", "picked", "perk", "perkOk", "perkReport", "infoFix"].includes(event)) { add(event); gain(event); }
   else if (event === "walk") add("walk", opts.meters || 0);
   else if (event === "visit") { if (!c[`visit:${opts.target}`]) add(`visit:${opts.target}`); }
   else if (event === "arcade") add("arcade");

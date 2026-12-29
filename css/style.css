@@ -378,3 +378,8 @@ div.tel { cursor: default; }
 .news-item .muted { font-size: 12px; }
 .news-item ul { margin: 4px 0 0; padding-left: 18px; line-height: 1.6; }
 .news-state { font-size: 12px; background: #e0f2fe; color: #0369a1; border-radius: 6px; padding: 1px 6px; margin-left: 6px; }
+
+.info-fix { border: 1px solid #fdba74; background: #fff7ed; border-radius: 8px; padding: 1px 6px; margin-left: 4px; font-size: 14px; vertical-align: middle; }
+.vil-pick { width: 100%; font: inherit; font-size: 16px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; margin: 2px 0 4px; }
+
+.news-pin .news-slow { color: #c2410c; font-weight: bold; }

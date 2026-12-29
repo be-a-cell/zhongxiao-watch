@@ -1791,7 +1791,6 @@ function openMenu() {
     <button class="menu-item" id="mRole">我的居民（名稱、衣服、帳戶）</button>
     <button class="menu-item" id="mFilter">篩選回報</button>
     <button class="menu-item" id="mTut">新手教學</button>
-    <button class="menu-item" id="mHelp">怎麼玩</button>
     <button class="menu-item" id="mIcons">圖示說明</button>
     <button class="menu-item" id="mPrivacy">隱私說明</button>
     <button class="menu-item" id="mAbout">資料來源</button>
@@ -1812,7 +1811,6 @@ function openMenu() {
   }));
   $("mRole").onclick = () => openProfile(false);
   $("mFilter").onclick = openFilter;
-  $("mHelp").onclick = openHelp;
   $("mTut").onclick = openTutMenu;
   $("mPrivacy").onclick = openPrivacy;
   $("mIcons").onclick = openIcons;
@@ -1839,7 +1837,55 @@ function poiHours(poi) {
 function hoursHtml(poi) {
   const h = poiHours(poi);
   const tag = h.open === true ? '<span class="tag done open">營業中</span>' : h.open === false ? '<span class="tag alarm">休息中</span>' : "";
-  return `<p class="hours"><b>${poi.k === "police" || poi.k === "chief" ? "服務時間" : "營業時間"}</b> ${esc(h.text)} ${tag}</p>`;
+  const label = poi.k === "police" || poi.k === "chief" ? "服務時間" : "營業時間";
+  return `<p class="hours"><b>${label}</b> ${esc(h.text)} ${tag}${h.text.startsWith("未提供") ? fixBtn(poi, "hours", label) : ""}</p>`;
+}
+// 小喇叭：資料未提供時，玩家可以回報正確資訊（送到後台「悄悄話」的資料更正），第一次回報這一項加經驗
+const FIX_KEY = "cw_infofix_v1", FIX_DAILY = 5;
+S.fixList = [];
+function fixBtn(poi, field, label) {
+  S.fixList.push({ poi, field, label });
+  if (S.fixList.length > 200) S.fixList.splice(0, 100);
+  return `<button class="info-fix" data-fix="${S.fixList.length - 1}" aria-label="提供正確的${esc(label)}">📢</button>`;
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest?.("[data-fix]");
+  if (!b) return;
+  const f = S.fixList[+b.dataset.fix];
+  if (f) openInfoFix(f.poi, f.field, f.label);
+});
+const FIX_SRC = ["親自去過", "門口有公告", "打電話問過", "官方網站"];
+function openInfoFix(poi, field, label, d = { val: "", src: "" }) {
+  const name = poi.n || (poi.villages || []).join("、");
+  openSheet(`
+    <h2>📢 提供正確資訊</h2>
+    <p><b>${esc(name)}</b>・${esc(label)}</p>
+    <label class="fld">${esc(label)}<input id="fxVal" maxlength="100" value="${esc(d.val)}" placeholder="${field === "tel" ? "例：02-2641-1234" : "例：週一到週五 9:00–12:00、14:00–17:00"}"></label>
+    <div class="fld">怎麼知道的<div class="row">${FIX_SRC.map((s) => `<button class="seg ${s === d.src ? "sel" : ""}" data-fxs="${s}">${s}</button>`).join("")}</div></div>
+    <p class="muted">確認後會更新到地圖上。第一次提供這一項 +${POINTS.infoFix} 經驗。</p>
+    <button class="btn wide" id="fxOk">送出</button>
+    <button class="btn wide alt" id="fxBack">取消</button>`);
+  const grab = () => { d.val = $("fxVal").value.trim(); };
+  document.querySelectorAll("[data-fxs]").forEach((b) => (b.onclick = () => { grab(); d.src = b.dataset.fxs; openInfoFix(poi, field, label, d); }));
+  $("fxBack").onclick = closeSheet;
+  $("fxOk").onclick = async () => {
+    grab();
+    if (!d.val) { toast(`請填${label}`); return; }
+    if (!d.src) { toast("請選怎麼知道的"); return; }
+    const ll = S.geo.toLatLon(poi.x, poi.y);
+    $("fxOk").disabled = true;
+    try {
+      await api.sendWhisper(`【資料更正】${name}｜${label}：${d.val}｜來源：${d.src}`, { lat: +ll.lat.toFixed(5), lon: +ll.lon.toFixed(5) }, "資料更正");
+    } catch (e) { toast(e.message); $("fxOk").disabled = false; return; }
+    let rec = {}; try { rec = JSON.parse(localStorage.getItem(FIX_KEY)) || {}; } catch { /* 沒有紀錄 */ }
+    const k = `${name}:${field}`, day = today();
+    rec.days = rec.days || {}; rec.done = rec.done || [];
+    const first = !rec.done.includes(k) && (rec.days[day] || 0) < FIX_DAILY;
+    if (first) { rec.done.push(k); rec.days = { [day]: (rec.days[day] || 0) + 1 }; track("infoFix"); }
+    localStorage.setItem(FIX_KEY, JSON.stringify(rec));
+    toast(first ? `📢 謝謝！已送出（+${POINTS.infoFix}）` : "📢 謝謝！已送出", "#16a34a");
+    closeSheet();
+  };
 }
 const normTel = (t) => String(t || "").split(/[;,/]/)[0].replace(/^\+886\s*/, "0").replace(/\D/g, "");
 
@@ -1850,7 +1896,7 @@ function openPoi(poi) {
     <h2><canvas id="pIcon" width="24" height="24"></canvas>${esc(poi.n)}</h2>
     <p class="muted">${esc(st.name || "")}・距離你約 ${Math.round(Math.hypot(poi.x - S.player.x, poi.y - S.player.y))} 公尺</p>
     ${hoursHtml(poi)}
-    ${poi.ph ? telRow("電話", normTel(poi.ph)) : ""}
+    ${poi.ph ? telRow("電話", normTel(poi.ph)) : `<p class="hours"><b>電話</b> 未提供 ${fixBtn(poi, "tel", "電話")}</p>`}
     <div class="row" style="margin-top:10px">
       <button class="btn alt" id="pGo">在地圖上帶我去</button>
       <button class="btn alt" id="pClose">關閉</button>
@@ -2068,11 +2114,14 @@ function showRouteBar() {
 function openContacts(v) {
   const chief = chiefPoi(v);
   const c = S.vil.chiefs[v];
-  const pol = policeFor(v, S.player.x, S.player.y);
+  const here = S.curVil || HOME_VILLAGE;
+  const pol = v === here ? policeFor(v, S.player.x, S.player.y) : policeFor(v, chief?.x ?? S.player.x, chief?.y ?? S.player.y);
   const st = pol?.station;
   const dist = (p) => p ? `約 ${Math.round(Math.hypot(p.x - S.player.x, p.y - S.player.y))} 公尺` : "";
+  const vils = S.r.villages.map((x) => x.name).sort((a, b) => a.localeCompare(b, "zh-Hant"));
   openSheet(`
-    <h2>${esc(v)}・里長與派出所</h2>
+    <h2>里長與派出所</h2>
+    <select id="cVil" class="vil-pick" aria-label="選擇里">${vils.map((x) => `<option value="${esc(x)}" ${x === v ? "selected" : ""}>${esc(x)}${x === here ? "（目前位置）" : ""}</option>`).join("")}</select>
     <h3>里長 ${esc(c?.name || "")}</h3>
     ${c ? `<p class="muted">${esc(c.addr)}・${dist(chief)}</p>${chief ? hoursHtml(chief) : ""}${telRow("市話", c.tel)}${telRow("手機", c.mobile)}` : "<p class=\"muted\">查無資料</p>"}
     ${chief ? `<button class="btn alt" id="cChief">帶我去里辦公處</button>` : ""}
@@ -2082,6 +2131,7 @@ function openContacts(v) {
     ${pol ? `<button class="btn alt" id="cPolice">帶我去派出所</button>` : ""}
     <button class="btn wide alt" data-callguide>該打 110 還是派出所？</button>
     <button class="btn wide alt" id="cClose">關閉</button>`);
+  $("cVil").onchange = (e) => openContacts(e.target.value);
   if ($("cChief")) $("cChief").onclick = () => startRoute(chief.x, chief.y, `${v}辦公處`);
   if ($("cPolice")) $("cPolice").onclick = () => startRoute(pol.x, pol.y, st?.n || "派出所");
   $("cClose").onclick = closeSheet;
@@ -2160,24 +2210,6 @@ function openFilter() {
   $("fRes").onclick = (e) => { const v = e.target.dataset.v; if (v == null) return; S.filters.showResolved = v === "1"; [...$("fRes").children].forEach((b) => b.classList.toggle("sel", b === e.target)); };
   const days0 = S.filters.days;
   $("fOk").onclick = () => { buildLegend(); closeSheet(); if (S.filters.days > days0 && api.isOnline()) refreshReports(); };
-}
-
-function openHelp() {
-  openSheet(`
-    <h2>怎麼玩</h2>
-    <p>・開 <b>GPS</b>，角色會跟著你在汐止走；沒開就用左下搖桿或點地圖移動，連點兩下會用跑的。兩指可縮放，縮小可看全區。</p>
-    <p>・平常是俯視地圖，藍色虛線是你所在的里，淡紫框是學校。右上角切換：俯視、俯視跟著手機方向、第一人稱（房屋立體）。</p>
-    <p>・看到問題按「＋ 回報」；沒問題可按「這裡平安」。同類別 5 公尺內會合併成同一件。</p>
-    <p>・點圓點：按「我也遇到」或「我已關注」，打過電話按「我已通報」，處理好了按「已改善」，${RESOLVE_N} 個人按了就算解決，圓點會變灰。人數越多圓點越大。</p>
-    <p>・自己的回報 ${CANCEL_HOURS} 小時內可以取消。</p>
-    <p>・每個角色有自己的每日任務與等級稱號，完成任務累積經驗升級；換角色經驗不變，稱號跟著換。</p>
-    <p>・頭上有星星的居民會送你經驗或小東西（大白菜、戰鬥陀螺…），走近就收到，每天最多 5 份；收到的東西和裝飾在「任務」角色右下的 🎒；積極度、暖心值到了也會拿到專屬裝飾。</p>
-    <p>・背包裡的小花可以灑在路上（+${POINTS.flower}）；別人經過可能撿到，撿到的人和你都 +${POINTS.pick}。</p>
-    <p>・「邀請好友」分享你的好友碼，朋友用了你們各 +${POINTS.invite}。</p>
-    <p>・頭上有橘色「!」的路人有事情找你（問路、借錢、好像有煙…），走近或點他就會開始，選一個做法：主動處理加積極度，幫助別人加暖心值，不理他不扣分。</p>
-    <p>・很久沒人回應的回報會變淡、預設不顯示，篩選裡可以打開。同一人短時間在附近回報很多件，會先標「待確認」。</p>
-    <button class="btn wide" id="hOk">知道了</button>`);
-  $("hOk").onclick = closeSheet;
 }
 
 // ---------- 回報表單 ----------
@@ -3208,13 +3240,15 @@ function openNews() {
   openSheet(`
     <h2>開發公告</h2>
     <div class="news-pin"><b>📌 ${esc(NEWS_PINNED.title)}</b><p>${esc(NEWS_PINNED.text)}</p>
-      <div class="row">${NEWS_PINNED.links.map((l) => `<a class="btn alt" href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a>`).join("")}</div></div>
+      <p class="news-slow">${esc(NEWS_PINNED.slow)}${SPONSOR_URL && !IS_APP ? "" : "（贊助準備中）"}</p>
+      <div class="row">${NEWS_PINNED.links.map((l) => `<a class="btn alt" href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a>`).join("")}${SPONSOR_URL && !IS_APP ? `<button class="btn" id="nwSponsor">贊助催更</button>` : ""}</div></div>
     <h3>開發進度</h3>
     ${NEWS_PROGRESS.map((n) => `<div class="news-item"><b>${esc(n.title)}</b><span class="news-state">${esc(n.state)}</span><div class="muted" style="font-size:14px">${esc(n.text)}</div></div>`).join("")}
     <h3>更新公告</h3>
     ${NEWS_UPDATES.map((n) => `<div class="news-item"><span class="muted">${md(n.date)}</span> <b>${esc(n.title)}</b><ul>${n.items.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>`).join("")}
     <button class="btn wide alt" id="nwClose">關閉</button>`, true);
   $("nwClose").onclick = closeSheet;
+  if ($("nwSponsor")) $("nwSponsor").onclick = openSponsor;
 }
 
 // ---------- 常見問題：可以搜尋；有的直接打開對應的說明 ----------
@@ -3236,7 +3270,6 @@ function faqItems() {
     { q: "經驗值和等級怎麼拿？", a: "完成右上「任務」裡的每日任務、回報、幫忙確認別人的回報，都會加經驗值，累積就會升級。" },
     { q: "暖心值是什麼？", a: "幫助路上的居民、送小花給別人，會加暖心值。不理他們不會扣分。" },
     { q: "圖示代表什麼？", go: openIcons, btn: "看圖示說明" },
-    { q: "還想知道更多玩法", go: openHelp, btn: "看怎麼玩" },
     { q: "誰做的？要怎麼支持？", a: "這是 Leafbyte 工作室獨立開發的，沒有公司或政府經費。" + (SPONSOR_URL ? "選單裡的「贊助」可以支持我們。" : "贊助管道準備中，開好後會放在選單裡。") },
   ];
 }
@@ -3439,5 +3472,5 @@ async function devHooks() {
 window.__cw = S; // 方便除錯 / 測試
 window.__cwt = { openPerks, openPerk, openPerkForm, openPerkReport, loadPerks, perkFor, openCallGuide, openPet, touchPet, spawnPet, updatePets, dropPlayer, blockedAt, freeSpot, startRoute, stopRoute, planRoute, placeNpc, spawnNpcs, myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
   visibleReports, villageAt, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
-  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, openNews, spawnGod, giveBless, updateGod, startTutorial, endTutorial, openTutMenu, openFaq, faqItems, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
+  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, openNews, openInfoFix, spawnGod, giveBless, updateGod, startTutorial, endTutorial, openTutMenu, openFaq, faqItems, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
 init();
