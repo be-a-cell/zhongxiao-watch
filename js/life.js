@@ -59,7 +59,7 @@ export function toggleDeco(p, id) {
 export const wornOf = (p) => ({ head: p?.deco?.head || "", face: p?.deco?.face || "", hand: p?.deco?.hand || "" });
 
 // 積極度：回報、通報、改善、平安回報、確認、遇到事件時主動處理
-export const ZEAL_EVENTS = { report: 2, call: 2, resolve: 2, safe: 1, confirm: 1 };
+export const ZEAL_EVENTS = { report: 2, call: 2, resolve: 2, safe: 1, confirm: 1, perk: 2, perkReport: 1 };
 export function addZeal(p, event) {
   ensure(p);
   const n = ZEAL_EVENTS[event] || 0;

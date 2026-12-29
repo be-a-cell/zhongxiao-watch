@@ -355,3 +355,47 @@ export async function fetchNotes() {
   if (!API_URL) return [];
   return (await post({ action: "notes", anon: anonId() })).notes || [];
 }
+
+// ---------- 好康逗相報 ----------
+// 線上：後台 AI 審查後上架；單機：直接存在本機（測試用）
+const PERK_LOCAL = "cw_perks_local_v1";
+const PERK_MINE = "cw_perks_mine_v1";
+const PERK_ACTS = "cw_perks_acts_v1";   // { "id:like": 1, "id:report": 1 }
+export const myPerks = () => readJson(PERK_MINE, []);
+export const perkActs = () => readJson(PERK_ACTS, {});
+export const PERK_REPORT_REASONS = ["不實", "重複", "廣告推銷", "不當內容", "其他"];
+export async function listPerks() {
+  if (!API_URL) return readJson(PERK_LOCAL, []);
+  const res = await fetch(`${API_URL}?action=perks&t=${Date.now()}`);
+  const d = await res.json();
+  if (!d.ok) throw new Error(d.error || "讀取失敗");
+  return Array.isArray(d.perks) ? d.perks : [];   // 後台還沒更新時沒有 perks
+}
+export async function postPerk(p) {
+  let out;
+  if (API_URL) out = await post({ action: "perk", anon: anonId(), ...p });
+  else {
+    const list = readJson(PERK_LOCAL, []);
+    const nt = (s) => String(s || "").replace(/[\s\u3000，。、！？!?,.()（）「」『』【】~～\-—_]/g, "").toLowerCase();
+    if (list.some((x) => nt(x.title) === nt(p.title) && x.date <= (p.end || p.date) && p.date <= (x.end || x.date))) throw new Error("已經有人發布過同樣的活動");
+    const id = "P" + Math.random().toString(36).slice(2, 10).toUpperCase();
+    list.push({ id, title: p.title, kind: p.kind, who: p.who, date: p.date, end: p.end || p.date, time: [p.t0, p.t1].filter(Boolean).join("–"),
+      place: p.place, lat: p.lat ?? "", lon: p.lon ?? "", body: p.body, photo: p.photo || "", likes: 0, user: true, at: new Date().toISOString() });
+    localStorage.setItem(PERK_LOCAL, JSON.stringify(list.slice(-100)));
+    out = { ok: true, id, status: "已發布" };
+  }
+  localStorage.setItem(PERK_MINE, JSON.stringify([...myPerks(), out.id].slice(-100)));
+  return out;
+}
+export async function perkAct(id, act, reason = "") {
+  const k = `${id}:${act}`, acts = perkActs();
+  if (acts[k]) return { ok: true, again: true };
+  if (API_URL) await post({ action: "perkAct", anon: anonId(), id, act, reason });
+  else if (act === "like") {
+    const list = readJson(PERK_LOCAL, []), p = list.find((x) => x.id === id);
+    if (p) { p.likes = (p.likes || 0) + 1; localStorage.setItem(PERK_LOCAL, JSON.stringify(list)); }
+  }
+  acts[k] = 1;
+  localStorage.setItem(PERK_ACTS, JSON.stringify(acts));
+  return { ok: true };
+}

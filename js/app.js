@@ -1572,6 +1572,7 @@ async function refreshSocial() {
     for (const n of await api.fetchNotes()) {
       if (n.type === "picked") { track("picked"); toast(`🌸 ${n.text}（+${POINTS.picked}）`, "#db2777"); addNote(`🌸 ${n.text}`); }
       else if (n.type === "invite") { track("invite"); toast(`🎉 ${n.text}（+${POINTS.invite}）`, "#16a34a"); addNote(`🎉 ${n.text}`); }
+      else if (["perk", "perkOk", "perkReport"].includes(n.type)) { track(n.type); toast(`🎉 ${n.text}（+${POINTS[n.type]}）`, "#16a34a"); addNote(`🎉 ${n.text}`); }
     }
   } catch { /* 下次再讀 */ }
 }
@@ -2885,22 +2886,24 @@ function endTutorial(finished) {
 // ---------- 好康：各里活動、市集、校慶（data/perks.json） ----------
 const PERK_KINDS = ["活動", "市集", "校慶", "優惠"];
 const PERK_SEEN = "cw_perks_seen_v1";
+const PERK_REPORT_N = 5;   // 要和 backend/Code.gs 一樣
 const perkWho = (p) => { const w = [].concat(p.who || "全部"); return w.length ? w : ["全部"]; };
 const perkFor = (p, vil) => !vil || perkWho(p).some((w) => w === "全部" || w === vil);
 const perkSeen = () => { try { return JSON.parse(localStorage.getItem(PERK_SEEN)) || []; } catch { return []; } };
 async function loadPerks() {
-  try {
-    const r = await fetch("data/perks.json", { cache: "no-cache" });
-    const all = r.ok ? await r.json() : [];
-    const t = today();
-    S.perks = all.filter((p) => p && p.title && (p.end || p.date || "9999") >= t)
-      .sort((a, b) => (a.date || "").localeCompare(b.date || ""));
-  } catch { S.perks = []; }
+  const t = today();
+  let fixed = [], user = [];
+  try { const r = await fetch("data/perks.json", { cache: "no-cache" }); fixed = r.ok ? await r.json() : []; } catch { /* 沒有固定資料 */ }
+  try { user = await api.listPerks() || []; } catch { user = (S.perks || []).filter((p) => p.user); }
+  const gone = api.perkActs();
+  S.perks = [...fixed, ...user].filter((p) => p && p.title && (p.end || p.date || "9999") >= t && !gone[`${p.id}:report`])
+    .sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+  S.perksAt = Date.now();
   perkDot();
 }
 function perkDot() {
-  const seen = perkSeen();
-  const n = (S.perks || []).filter((p) => perkFor(p, S.curVil) && !seen.includes(p.id || p.title)).length;
+  const seen = perkSeen(), mine = api.myPerks();
+  const n = (S.perks || []).filter((p) => perkFor(p, S.curVil) && !mine.includes(p.id) && !seen.includes(p.id || p.title)).length;
   $("perkDot")?.classList.toggle("hidden", !n);
 }
 function perkDate(p) {
@@ -2908,15 +2911,19 @@ function perkDate(p) {
   const d = p.end && p.end !== p.date ? `${md(p.date)}–${md(p.end)}` : md(p.date);
   return [d, p.time].filter(Boolean).join(" ");
 }
+const perkPhoto = (p, w = 600) => !p.photo ? "" : String(p.photo).startsWith("data:") ? p.photo
+  : `https://drive.google.com/thumbnail?id=${encodeURIComponent(p.photo)}&sz=w${w}`;
 function openPerks(f) {
   if (!S.perks) { loadPerks().then(() => openPerks(f)); return; }
-  f = f || S.perkF || { vil: S.curVil || "", kind: "" };
+  if (Date.now() - (S.perksAt || 0) > 120000) loadPerks();   // 背景更新，下次打開就是新的
+  f = f || S.perkF || { vil: "", kind: "" };
   S.perkF = f;
-  const seen = perkSeen();
+  const seen = perkSeen(), mine = api.myPerks();
   const list = S.perks.filter((p) => perkFor(p, f.vil) && (!f.kind || p.kind === f.kind));
   const vils = S.r.villages.map((v) => v.name).sort((a, b) => a.localeCompare(b, "zh-Hant"));
   openSheet(`
     <h2>好康</h2>
+    <button class="btn wide" id="pkNew">＋ 好康逗相報</button>
     <div class="perk-filter">
       <select id="pkVil" aria-label="里">
         <option value="">全部的里</option>
@@ -2924,12 +2931,13 @@ function openPerks(f) {
       </select>
       ${["", ...PERK_KINDS].map((k) => `<button class="seg ${k === f.kind ? "sel" : ""}" data-pk="${k}">${k || "全部"}</button>`).join("")}
     </div>
-    ${list.length ? list.map((p, i) => `<button class="perk-row ${seen.includes(p.id || p.title) ? "" : "new"}" data-pi="${S.perks.indexOf(p)}">
+    ${list.length ? list.map((p) => `<button class="perk-row ${seen.includes(p.id || p.title) || mine.includes(p.id) ? "" : "new"}" data-pi="${S.perks.indexOf(p)}">
         <span class="perk-who">${esc(perkWho(p).join("、"))}</span>
         <span class="perk-main"><b>${esc(p.title)}</b><small>${esc(perkDate(p))}${p.place ? "・" + esc(p.place) : ""}</small></span>
-        ${p.kind ? `<span class="perk-kind">${esc(p.kind)}</span>` : ""}
+        <span class="perk-side">${p.kind ? `<span class="perk-kind">${esc(p.kind)}</span>` : ""}${p.user ? `<small>♥ ${+p.likes || 0}</small>` : ""}</span>
       </button>`).join("") : `<p class="muted">目前沒有好康</p>`}
     <button class="btn wide alt" id="pkClose">關閉</button>`);
+  $("pkNew").onclick = () => openPerkForm();
   $("pkVil").onchange = (e) => openPerks({ ...f, vil: e.target.value });
   document.querySelectorAll("[data-pk]").forEach((b) => (b.onclick = () => openPerks({ ...f, kind: b.dataset.pk })));
   document.querySelectorAll("[data-pi]").forEach((b) => (b.onclick = () => openPerk(S.perks[+b.dataset.pi])));
@@ -2939,17 +2947,106 @@ function openPerk(p) {
   const seen = perkSeen(), id = p.id || p.title;
   if (!seen.includes(id)) { seen.push(id); localStorage.setItem(PERK_SEEN, JSON.stringify(seen.slice(-200))); perkDot(); }
   const has = Number.isFinite(+p.lat) && Number.isFinite(+p.lon) && p.lat !== "" && p.lon !== "";
+  const mine = api.myPerks().includes(p.id), acts = api.perkActs(), liked = acts[`${p.id}:like`];
   openSheet(`
     <div class="perk-detail"><h2>${esc(p.title)}</h2>
-    <p>${p.kind ? `<span class="perk-kind">${esc(p.kind)}</span> ` : ""}<span class="muted">參與：${esc(perkWho(p).join("、"))}</span></p>
+    <p>${p.kind ? `<span class="perk-kind">${esc(p.kind)}</span> ` : ""}<span class="muted">參與：${esc(perkWho(p).join("、"))}</span>${mine ? ` <span class="muted">・你發布的</span>` : ""}</p>
+    ${p.photo ? `<img class="perk-photo" src="${esc(perkPhoto(p))}" alt="活動照片" loading="lazy">` : ""}
     ${perkDate(p) ? `<p>🗓 ${esc(perkDate(p))}</p>` : ""}
     ${p.place ? `<p>📍 ${esc(p.place)}</p>` : ""}
     ${p.body ? `<p style="white-space:pre-line">${esc(p.body)}</p>` : ""}</div>
     ${p.url ? `<a class="btn alt" href="${esc(p.url)}" target="_blank" rel="noopener">詳細資訊</a>` : ""}
     ${has ? `<button class="btn alt" id="pkGo">在地圖上帶我去</button>` : ""}
+    ${p.user ? `<div class="row perk-acts">
+      <button class="btn alt ${liked ? "on" : ""}" id="pkLike" ${liked || mine ? "disabled" : ""}>♥ ${+p.likes || 0}</button>
+      ${mine ? "" : `<button class="btn alt" id="pkReport">檢舉</button>`}</div>` : ""}
     <button class="btn wide alt" id="pkBack">回到好康</button>`);
   if ($("pkGo")) $("pkGo").onclick = () => { const q = S.geo.toXY(+p.lat, +p.lon); closeSheet(); startRoute(q.x, q.y, p.place || p.title); };
+  if ($("pkLike")) $("pkLike").onclick = async () => {
+    $("pkLike").disabled = true;
+    try { const r = await api.perkAct(p.id, "like"); if (!r.again) p.likes = (+p.likes || 0) + 1; openPerk(p); }
+    catch (e) { toast(e.message); $("pkLike").disabled = false; }
+  };
+  if ($("pkReport")) $("pkReport").onclick = () => openPerkReport(p);
   $("pkBack").onclick = () => openPerks();
+}
+function openPerkReport(p) {
+  openSheet(`
+    <h2>檢舉「${esc(p.title)}」</h2>
+    <p class="muted">檢舉後這則會先從你的手機下架；${PERK_REPORT_N} 人檢舉就全部下架，等管理者確認。</p>
+    ${api.PERK_REPORT_REASONS.map((r) => `<button class="menu-item" data-rr="${esc(r)}">${esc(r)}</button>`).join("")}
+    <button class="btn wide alt" id="prBack">取消</button>`);
+  document.querySelectorAll("[data-rr]").forEach((b) => (b.onclick = async () => {
+    try {
+      await api.perkAct(p.id, "report", b.dataset.rr);
+      S.perks = S.perks.filter((x) => x.id !== p.id);
+      toast("已檢舉，這則已從你的手機下架");
+      openPerks();
+    } catch (e) { toast(e.message); }
+  }));
+  $("prBack").onclick = () => openPerk(p);
+}
+// 好康逗相報：發布表單
+function openPerkForm(d) {
+  d = d || { kind: "活動", who: S.curVil ? [S.curVil] : ["全部"], multi: false, date: today(), end: "", t0: "", t1: "", title: "", place: "", body: "", here: false, photo: "" };
+  const vils = S.r.villages.map((v) => v.name).sort((a, b) => a.localeCompare(b, "zh-Hant"));
+  openSheet(`
+    <h2>好康逗相報</h2>
+    <label class="fld">標題<input id="pfTitle" maxlength="40" value="${esc(d.title)}" placeholder="例：樟樹灣假日市集"></label>
+    <div class="fld">類型<div class="row">${PERK_KINDS.map((k) => `<button class="seg ${k === d.kind ? "sel" : ""}" data-pfk="${k}">${k}</button>`).join("")}</div></div>
+    <div class="fld">參與的里
+      <div class="row perk-whos">${d.who.map((w) => `<span class="perk-chip">${esc(w)}${d.who.length > 1 || w !== "全部" ? `<button data-pfx="${esc(w)}" aria-label="移除">✕</button>` : ""}</span>`).join("")}</div>
+      <select id="pfWho"><option value="">＋ 加入</option><option value="全部">全部（汐止全區）</option>${vils.filter((v) => !d.who.includes(v)).map((v) => `<option>${esc(v)}</option>`).join("")}</select>
+    </div>
+    <div class="fld">活動時間
+      <div class="row"><button class="seg ${d.multi ? "" : "sel"}" data-pfm="0">單日</button><button class="seg ${d.multi ? "sel" : ""}" data-pfm="1">連續幾天</button></div>
+      <div class="row"><input type="date" id="pfD0" value="${esc(d.date)}" min="${today()}">${d.multi ? `<span>到</span><input type="date" id="pfD1" value="${esc(d.end)}" min="${today()}">` : ""}</div>
+      <div class="row"><input type="time" id="pfT0" value="${esc(d.t0)}"><span>到</span><input type="time" id="pfT1" value="${esc(d.t1)}"><small class="muted">時段可不填</small></div>
+    </div>
+    <label class="fld">地點<input id="pfPlace" maxlength="60" value="${esc(d.place)}" placeholder="例：忠孝里辦公處前"></label>
+    <label class="chk"><input type="checkbox" id="pfHere" ${d.here ? "checked" : ""}> 標在我現在的位置（可以帶路）</label>
+    <label class="fld">活動內容<textarea id="pfBody" maxlength="600" rows="5" placeholder="有什麼活動、要不要報名、費用…">${esc(d.body)}</textarea></label>
+    <div class="fld">照片（選填）
+      ${d.photo ? `<img class="perk-photo" src="${d.photo}" alt="照片預覽"><button class="linkbtn" id="pfNoPhoto">移除照片</button>` : `<label class="btn alt file">選擇照片<input type="file" id="pfFile" accept="image/*"></label>`}
+    </div>
+    <p class="muted">送出後經審查才上架，會記錄你的玩家 ID。</p>
+    <button class="btn wide" id="pfOk">發布</button>
+    <button class="btn wide alt" id="pfBack">取消</button>`);
+  const grab = () => Object.assign(d, { title: $("pfTitle").value.trim(), date: $("pfD0").value, end: $("pfD1")?.value || "", t0: $("pfT0").value, t1: $("pfT1").value,
+    place: $("pfPlace").value.trim(), body: $("pfBody").value.trim(), here: $("pfHere").checked });
+  document.querySelectorAll("[data-pfk]").forEach((b) => (b.onclick = () => { grab(); d.kind = b.dataset.pfk; openPerkForm(d); }));
+  document.querySelectorAll("[data-pfm]").forEach((b) => (b.onclick = () => { grab(); d.multi = b.dataset.pfm === "1"; openPerkForm(d); }));
+  document.querySelectorAll("[data-pfx]").forEach((b) => (b.onclick = () => { grab(); d.who = d.who.filter((w) => w !== b.dataset.pfx); if (!d.who.length) d.who = ["全部"]; openPerkForm(d); }));
+  $("pfWho").onchange = (e) => { grab(); const v = e.target.value; if (!v) return; d.who = v === "全部" ? ["全部"] : [...d.who.filter((w) => w !== "全部"), v]; openPerkForm(d); };
+  if ($("pfFile")) $("pfFile").onchange = async (e) => { const f = e.target.files[0]; if (!f) return; grab(); try { d.photo = await shrinkPhoto(f); } catch { toast("照片讀不到"); } openPerkForm(d); };
+  if ($("pfNoPhoto")) $("pfNoPhoto").onclick = () => { grab(); d.photo = ""; openPerkForm(d); };
+  $("pfBack").onclick = () => openPerks();
+  $("pfOk").onclick = async () => {
+    grab();
+    const err = !d.title ? "請填標題" : !d.date ? "請填活動日期" : d.multi && (!d.end || d.end < d.date) ? "請填結束日（在開始日之後）" : !d.body ? "請填活動內容" : "";
+    if (err) { toast(err); return; }
+    const ll = d.here ? S.geo.toLatLon(S.player.x, S.player.y) : null;
+    $("pfOk").disabled = true; $("pfOk").textContent = "審查中…";
+    try {
+      const r = await api.postPerk({ title: d.title, kind: d.kind, who: d.who, date: d.date, end: d.multi ? d.end : d.date, t0: d.t0, t1: d.t1,
+        place: d.place, body: d.body, photo: d.photo, lat: ll ? +ll.lat.toFixed(5) : "", lon: ll ? +ll.lon.toFixed(5) : "" });
+      if (r.status === "已發布") {
+        if (!api.isOnline()) { track("perk"); toast(`🎉 已上架（+${POINTS.perk}）`, "#16a34a"); } else toast("🎉 已上架", "#16a34a");
+        addNote(`🎉 發布好康「${d.title}」`);
+        await loadPerks(); openPerks({ vil: "", kind: "" });
+      } else if (r.status === "待審") { toast("已送出，確認後上架"); openPerks(); }
+      else openPerkRejected(d, r.reason);
+    } catch (e) { toast(e.message); $("pfOk").disabled = false; $("pfOk").textContent = "發布"; }
+  };
+}
+function openPerkRejected(d, reason) {
+  openSheet(`
+    <h2>沒有通過審查</h2>
+    <p>${esc(reason || "內容不適合公開")}</p>
+    <button class="btn wide" id="prEdit">修改後再發布</button>
+    <button class="btn wide alt" id="prClose">關閉</button>`);
+  $("prEdit").onclick = () => openPerkForm(d);
+  $("prClose").onclick = closeSheet;
 }
 
 // ---------- 該打哪裡：110、派出所、上網檢舉、1999 ----------
@@ -2979,6 +3076,7 @@ function openPrivacy() {
       <li>審核通過、不含人臉車牌的照片錄音影片</li>
       <li>遮住大部分號碼的車牌（例：A**-**34）</li>
       <li>灑在路上的花（只有位置，不顯示是誰灑的）</li>
+      <li>好康的內容、照片、愛心數（不顯示是誰發布的）</li>
     </ul>
     <h3>只有管理者看得到</h3>
     <ul class="steps">
@@ -2986,6 +3084,7 @@ function openPrivacy() {
       <li>完整車牌、含人臉或車牌的證據</li>
       <li>你填的案件編號</li>
       <li>好友碼是誰的、誰撿到誰的花</li>
+      <li>好康是誰發布、誰按愛心、誰檢舉</li>
       <li>陳情資料申請的姓名、電話</li>
     </ul>
     <h3>只給受理的機關</h3>
@@ -3127,7 +3226,7 @@ async function devHooks() {
 }
 
 window.__cw = S; // 方便除錯 / 測試
-window.__cwt = { openPerks, openPerk, loadPerks, perkFor, openCallGuide, openPet, touchPet, spawnPet, updatePets, dropPlayer, blockedAt, freeSpot, startRoute, stopRoute, planRoute, placeNpc, spawnNpcs, myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
+window.__cwt = { openPerks, openPerk, openPerkForm, openPerkReport, loadPerks, perkFor, openCallGuide, openPet, touchPet, spawnPet, updatePets, dropPlayer, blockedAt, freeSpot, startRoute, stopRoute, planRoute, placeNpc, spawnNpcs, myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
   visibleReports, villageAt, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
   policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, startTutorial, endTutorial, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
 init();
