@@ -252,6 +252,7 @@ function removeReport(id) { S.reports = S.reports.filter((o) => o.id !== id); bu
 const lastOf = (r) => new Date(r.lastAt || r.created).getTime();
 // 改善後又有人回報 → 警報
 const isAlarm = (r) => Boolean(r.resolvedAt) && lastOf(r) > new Date(r.resolvedAt).getTime();
+const RES_COLOR = "#fde68a";   // 已改善：淡黃色
 const isResolved = (r) => Boolean(r.resolvedAt) && !isAlarm(r);
 // 未連結 Google 的人開的回報，還沒有人確認
 const isUnverified = (r) => r.unverified === true || r.verified === false;
@@ -290,7 +291,7 @@ function clusters(V) {
   }
   return [...m.values()].map((g) => {
     const top = Object.entries(g.cats).sort((a, b) => b[1] - a[1])[0];
-    return { ...g, x: g.x / g.n, y: g.y / g.n, wx: g.wx / g.n, wy: g.wy / g.n, color: g.alarm ? "#dc2626" : top ? CAT[top[0]].color : "#cbd5e1" };
+    return { ...g, x: g.x / g.n, y: g.y / g.n, wx: g.wx / g.n, wy: g.wy / g.n, color: g.alarm ? "#dc2626" : top ? CAT[top[0]].color : RES_COLOR, done: !g.alarm && !top };
   });
 }
 
@@ -1031,7 +1032,7 @@ function render(now) {
       ctx.fillStyle = g.color; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2.5;
       ctx.beginPath(); ctx.arc(g.x, g.y, rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       if (g.n > 1) {
-        ctx.fillStyle = "#fff"; ctx.font = `bold ${g.n > 99 ? 10 : 11}px sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillStyle = g.done ? "#92400e" : "#fff"; ctx.font = `bold ${g.n > 99 ? 10 : 11}px sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
         ctx.fillText(g.n > 999 ? "999+" : g.n, g.x, g.y + 0.5);
       }
     }
@@ -1047,12 +1048,12 @@ function render(now) {
     if (isAlarm(r)) {
       drawSiren(ctx, s.x, s.y, t);
     } else if (isResolved(r)) {
-      ctx.fillStyle = "rgba(148,163,184,0.3)"; ctx.strokeStyle = "rgba(148,163,184,0.55)"; ctx.lineWidth = 1.5;
+      ctx.fillStyle = "rgba(253,230,138,0.85)"; ctx.strokeStyle = "#eab308"; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.arc(s.x, s.y, rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       if (S.cam.scale >= 0.7) {
         ctx.font = `10px "Cubic11", sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "top";
         ctx.lineWidth = 3; ctx.strokeStyle = "rgba(255,255,255,0.8)"; ctx.strokeText("已改善", s.x, s.y + rad + 2);
-        ctx.fillStyle = "rgba(71,85,105,0.75)"; ctx.fillText("已改善", s.x, s.y + rad + 2);
+        ctx.fillStyle = "rgba(146,64,14,0.85)"; ctx.fillText("已改善", s.x, s.y + rad + 2);
       }
     } else {
       if (Date.now() - lastOf(r) < 86400000) {
@@ -1347,7 +1348,7 @@ function draw3D(t) {
     ctx.strokeStyle = "rgba(43,45,66,0.7)"; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
     const rad = Math.max(5, Math.min(11, 9 * P / (P - p3(q.x, q.y, 0)[2]) * 0.8));
-    ctx.fillStyle = al ? (Math.floor(t * 4) % 2 ? "#dc2626" : "#2563eb") : res ? "#cbd5e1" : cc.color;
+    ctx.fillStyle = al ? (Math.floor(t * 4) % 2 ? "#dc2626" : "#2563eb") : res ? RES_COLOR : cc.color;
     ctx.globalAlpha = res ? 0.4 : isFaint(r) ? (isStale(r) ? 0.4 : 0.6) : 1;
     ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(b[0], b[1], rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
@@ -2172,7 +2173,7 @@ function openIcons() {
     <div class="grid">${CATEGORIES.map((c) => `<div class="row"><span class="dot" style="background:${c.color}"></span>${c.name}</div>`).join("")}</div>
     <h3>處理狀態</h3>
     <div class="row" style="margin:6px 0"><canvas id="iBubble" width="28" height="24"></canvas>有人通報（點氣泡看通報管道）</div>
-    <div class="row" style="margin:6px 0"><span class="dot" style="background:#cbd5e1"></span>已改善</div>
+    <div class="row" style="margin:6px 0"><span class="dot" style="background:${RES_COLOR}"></span>已改善</div>
     <div class="row" style="margin:6px 0"><canvas id="iSiren" width="28" height="24"></canvas>改善後又有人回報（警報）</div>
     <button class="btn wide alt" id="iClose">關閉</button>`);
   const box = $("iconList");
@@ -2638,7 +2639,7 @@ function openDetail(r) {
   const resolveBtn = isResolved(r) ? `<button data-v="resolved" class="done"><span>✓</span>已改善</button>`
     : `<button data-v="resolved"><span>${r.resolvedAt ? "!" : "✓"}</span>已改善${+r.resolvedN ? ` ${+r.resolvedN}/${RESOLVE_N}` : ""}</button>`;
   openSheet(`
-    <h2><span class="dot" style="background:${isResolved(r) ? "#cbd5e1" : c.color}"></span>${c.name}${statusTag(r)}</h2>
+    <h2><span class="dot" style="background:${isResolved(r) ? RES_COLOR : c.color}"></span>${c.name}${statusTag(r)}</h2>
     <p>${esc(placeText(r.x, r.y, r))}</p>
     ${r.lamp ? `<p>路燈編號 <b>${esc(r.lamp)}</b></p>` : ""}
     <p class="muted">${[esc(v), r.at ? "最近發生 " + fmtTime(r.at) : "", freq, people(r) + " 人次", ago(r.lastAt || r.created) + "回報"].filter(Boolean).join("・")}</p>

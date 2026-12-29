@@ -160,7 +160,7 @@ select, input[type=datetime-local] { font: inherit; font-size: 15px; padding: 8p
 @keyframes lvl { 0% { transform: translateX(-50%) scale(0.4); opacity: 0; } 12% { transform: translateX(-50%) scale(1.12); opacity: 1; }
   20% { transform: translateX(-50%) scale(1); } 80% { opacity: 1; } 100% { opacity: 0; transform: translateX(-50%) translateY(-30px); } }
 .tag { font-size: 11px; padding: 2px 7px; border-radius: 10px; background: #e0e7ff; color: #3730a3; }
-.tag.done { background: #e2e8f0; color: #475569; }
+.tag.done { background: #fef3c7; color: #92400e; }
 .tag.alarm { background: #fee2e2; color: #b91c1c; }
 .box { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; margin: 8px 0; font-size: 13px; line-height: 1.6; }
 .box b { font-weight: normal; color: var(--ink); }
