@@ -2,7 +2,7 @@
 const VER = "cw-v1";
 const CHUNKS = "cw-chunks-2";   // 重建地圖分塊時把數字加 1，手機才會換新分塊
 const SHELL = ["./", "index.html", "css/style.css", "js/app.js", "js/api.js", "js/config.js", "js/render.js", "js/geo.js",
-  "js/characters.js", "js/missions.js", "js/hours.js", "js/actors3d.js", "js/gifts.js", "js/life.js", "js/route.js", "js/pets.js", "fonts/cubic11-subset.woff2", "data/map.json", "data/villages.json",
+  "js/characters.js", "js/missions.js", "js/hours.js", "js/actors3d.js", "js/gifts.js", "js/life.js", "js/route.js", "js/pets.js", "data/perks.json", "fonts/cubic11-subset.woff2", "data/map.json", "data/villages.json",
   "icon.svg", "manifest.webmanifest"];
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(VER).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

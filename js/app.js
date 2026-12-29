@@ -1,4 +1,4 @@
-import { APP_TITLE, CATEGORIES, FREQ_OPTIONS, ROLES, LOCAL_CONTACTS, NEAR_ALERT_M, ARCADE_ENTER_M, CALL_CHANNELS, RESOLVE_METHODS, RESOLVE_N, PERSON_ROLES, CANCEL_HOURS,
+import { CALL_GUIDE, APP_TITLE, CATEGORIES, FREQ_OPTIONS, ROLES, LOCAL_CONTACTS, NEAR_ALERT_M, ARCADE_ENTER_M, CALL_CHANNELS, RESOLVE_METHODS, RESOLVE_N, PERSON_ROLES, CANCEL_HOURS,
   HOME_VILLAGE, GOOGLE_CLIENT_ID, TICKER_NEWS, BODY_COLORS, SPONSOR_URL, SPONSOR_LINKS, EVIDENCE_GUIDE, EVIDENCE_MB } from "./config.js";
 import { MapRenderer, POI_STYLE, poiShown, drawPoiIcon, VEC_SCALE } from "./render.js";
 import { buildGraph, findPath, trimPath, pathLength } from "./route.js";
@@ -118,6 +118,7 @@ async function init() {
   bindSync();
   await refreshReports();
   refreshSocial();
+  loadPerks();
   const h = location.hash.slice(1).split(",");
   if (h.includes("demo") && !api.isOnline()) {
     if (h.includes("detail") && S.reports[0]) openDetail(S.reports[0]);
@@ -213,6 +214,7 @@ function updateVillage(force) {
   const prev = S.curVil;
   S.curVil = v;
   S.r.highlight = v;
+  if (S.perks) perkDot();
   $("curVil").textContent = v ? `・${v}` : "・汐止區外";
   for (const p of S.placePois) p.pin = false;
   S.pins = v ? [chiefPoi(v), policeFor(v, S.player.x, S.player.y)].filter(Boolean) : [];
@@ -499,6 +501,7 @@ function bindInput() {
   $("btnCenter").onclick = () => { S.follow = true; };
   $("btnReport").onclick = () => openReportForm();
   $("btnMissions").onclick = openMissions;
+  $("btnPerks").onclick = () => openPerks();
   $("btnMenu").onclick = openMenu;
   $("btnView").onclick = () => {
     const i = VIEWS.findIndex((v) => v.id === S.view);
@@ -1709,6 +1712,7 @@ function openMenu() {
     <button class="menu-item" id="mWhisper">悄悄話</button>
     <button class="menu-item" id="mInviteM">邀請好友</button>
     <button class="menu-item" id="mChief">里長與派出所</button>
+    <button class="menu-item" id="mCallG">該打 110 還是派出所？</button>
     <div class="menu-item setting"><span>移動鍵位置</span><span class="row"><button class="seg ${S.settings.joy === "left" ? "sel" : ""}" data-joy="left">左下</button><button class="seg ${S.settings.joy === "right" ? "sel" : ""}" data-joy="right">右下</button></span></div>
     <button class="menu-item" id="mRole">我的居民（名稱、衣服、帳戶）</button>
     <button class="menu-item" id="mFilter">篩選回報</button>
@@ -1723,6 +1727,7 @@ function openMenu() {
   $("mInviteM").onclick = openInvite;
   if ($("mSponsor")) $("mSponsor").onclick = openSponsor;
   $("mChief").onclick = () => openContacts(S.curVil || HOME_VILLAGE);
+  $("mCallG").onclick = openCallGuide;
   document.querySelectorAll("[data-joy]").forEach((b) => (b.onclick = () => {
     S.settings.joy = b.dataset.joy;
     localStorage.setItem(SET_KEY, JSON.stringify(S.settings));
@@ -1999,6 +2004,7 @@ function openContacts(v) {
     ${st ? `<p class="muted">${esc(st.addr)}・${dist(pol)}</p>${hoursHtml(pol)}${telRow(st.n, st.tel)}` : ""}
     ${telRow("緊急報案", "110")}
     ${pol ? `<button class="btn alt" id="cPolice">帶我去派出所</button>` : ""}
+    <button class="btn wide alt" data-callguide>該打 110 還是派出所？</button>
     <button class="btn wide alt" id="cClose">關閉</button>`);
   if ($("cChief")) $("cChief").onclick = () => startRoute(chief.x, chief.y, `${v}辦公處`);
   if ($("cPolice")) $("cPolice").onclick = () => startRoute(pol.x, pol.y, st?.n || "派出所");
@@ -2431,7 +2437,8 @@ async function uploadEvidence(r, f) {
   if ($("dEvAdd")) { $("dEvAdd").disabled = false; $("dEvAdd").textContent = "上傳照片／錄音／影片"; }
 }
 
-const stepsHtml = (c) => c.steps ? `<ol class="steps">${c.steps.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>` : `<p>${esc(c.tips)}</p>`;
+const stepsHtml = (c) => (c.steps ? `<ol class="steps">${c.steps.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>` : `<p>${esc(c.tips)}</p>`)
+  + (["parking", "gang", "noise", "clutter"].includes(c.id) ? `<button class="linkbtn" data-callguide>該打 110 還是派出所？</button>` : "");
 
 // 處理方式：里長、派出所依回報位置帶入
 function contactRows(c, r) {
@@ -2875,6 +2882,91 @@ function endTutorial(finished) {
   if (finished) { localStorage.setItem(TUT_KEY, "1"); closeSheet(); }
 }
 
+// ---------- 好康：各里活動、市集、校慶（data/perks.json） ----------
+const PERK_KINDS = ["活動", "市集", "校慶", "優惠"];
+const PERK_SEEN = "cw_perks_seen_v1";
+const perkWho = (p) => { const w = [].concat(p.who || "全部"); return w.length ? w : ["全部"]; };
+const perkFor = (p, vil) => !vil || perkWho(p).some((w) => w === "全部" || w === vil);
+const perkSeen = () => { try { return JSON.parse(localStorage.getItem(PERK_SEEN)) || []; } catch { return []; } };
+async function loadPerks() {
+  try {
+    const r = await fetch("data/perks.json", { cache: "no-cache" });
+    const all = r.ok ? await r.json() : [];
+    const t = today();
+    S.perks = all.filter((p) => p && p.title && (p.end || p.date || "9999") >= t)
+      .sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+  } catch { S.perks = []; }
+  perkDot();
+}
+function perkDot() {
+  const seen = perkSeen();
+  const n = (S.perks || []).filter((p) => perkFor(p, S.curVil) && !seen.includes(p.id || p.title)).length;
+  $("perkDot")?.classList.toggle("hidden", !n);
+}
+function perkDate(p) {
+  const md = (d) => d ? `${+d.slice(5, 7)}/${+d.slice(8, 10)}` : "";
+  const d = p.end && p.end !== p.date ? `${md(p.date)}–${md(p.end)}` : md(p.date);
+  return [d, p.time].filter(Boolean).join(" ");
+}
+function openPerks(f) {
+  if (!S.perks) { loadPerks().then(() => openPerks(f)); return; }
+  f = f || S.perkF || { vil: S.curVil || "", kind: "" };
+  S.perkF = f;
+  const seen = perkSeen();
+  const list = S.perks.filter((p) => perkFor(p, f.vil) && (!f.kind || p.kind === f.kind));
+  const vils = S.r.villages.map((v) => v.name).sort((a, b) => a.localeCompare(b, "zh-Hant"));
+  openSheet(`
+    <h2>好康</h2>
+    <div class="perk-filter">
+      <select id="pkVil" aria-label="里">
+        <option value="">全部的里</option>
+        ${vils.map((v) => `<option value="${esc(v)}" ${v === f.vil ? "selected" : ""}>${esc(v)}${v === S.curVil ? "（目前）" : ""}</option>`).join("")}
+      </select>
+      ${["", ...PERK_KINDS].map((k) => `<button class="seg ${k === f.kind ? "sel" : ""}" data-pk="${k}">${k || "全部"}</button>`).join("")}
+    </div>
+    ${list.length ? list.map((p, i) => `<button class="perk-row ${seen.includes(p.id || p.title) ? "" : "new"}" data-pi="${S.perks.indexOf(p)}">
+        <span class="perk-who">${esc(perkWho(p).join("、"))}</span>
+        <span class="perk-main"><b>${esc(p.title)}</b><small>${esc(perkDate(p))}${p.place ? "・" + esc(p.place) : ""}</small></span>
+        ${p.kind ? `<span class="perk-kind">${esc(p.kind)}</span>` : ""}
+      </button>`).join("") : `<p class="muted">目前沒有好康</p>`}
+    <button class="btn wide alt" id="pkClose">關閉</button>`);
+  $("pkVil").onchange = (e) => openPerks({ ...f, vil: e.target.value });
+  document.querySelectorAll("[data-pk]").forEach((b) => (b.onclick = () => openPerks({ ...f, kind: b.dataset.pk })));
+  document.querySelectorAll("[data-pi]").forEach((b) => (b.onclick = () => openPerk(S.perks[+b.dataset.pi])));
+  $("pkClose").onclick = closeSheet;
+}
+function openPerk(p) {
+  const seen = perkSeen(), id = p.id || p.title;
+  if (!seen.includes(id)) { seen.push(id); localStorage.setItem(PERK_SEEN, JSON.stringify(seen.slice(-200))); perkDot(); }
+  const has = Number.isFinite(+p.lat) && Number.isFinite(+p.lon) && p.lat !== "" && p.lon !== "";
+  openSheet(`
+    <div class="perk-detail"><h2>${esc(p.title)}</h2>
+    <p>${p.kind ? `<span class="perk-kind">${esc(p.kind)}</span> ` : ""}<span class="muted">參與：${esc(perkWho(p).join("、"))}</span></p>
+    ${perkDate(p) ? `<p>🗓 ${esc(perkDate(p))}</p>` : ""}
+    ${p.place ? `<p>📍 ${esc(p.place)}</p>` : ""}
+    ${p.body ? `<p style="white-space:pre-line">${esc(p.body)}</p>` : ""}</div>
+    ${p.url ? `<a class="btn alt" href="${esc(p.url)}" target="_blank" rel="noopener">詳細資訊</a>` : ""}
+    ${has ? `<button class="btn alt" id="pkGo">在地圖上帶我去</button>` : ""}
+    <button class="btn wide alt" id="pkBack">回到好康</button>`);
+  if ($("pkGo")) $("pkGo").onclick = () => { const q = S.geo.toXY(+p.lat, +p.lon); closeSheet(); startRoute(q.x, q.y, p.place || p.title); };
+  $("pkBack").onclick = () => openPerks();
+}
+
+// ---------- 該打哪裡：110、派出所、上網檢舉、1999 ----------
+function openCallGuide() {
+  const v = S.curVil || HOME_VILLAGE, st = policeFor(v, S.player.x, S.player.y)?.station;
+  const btn = (g) => g.tel ? telRow(g.title, g.tel)
+    : g.local === "police" && st ? telRow(st.n, st.tel)
+    : g.url ? `<a class="btn alt" href="${esc(g.url)}" target="_blank" rel="noopener">交通違規檢舉系統</a>` : "";
+  openSheet(`
+    <h2>該打哪裡？</h2>
+    ${CALL_GUIDE.map((g) => `<h3>${esc(g.title)}</h3>
+      <ul class="steps">${g.items.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>${btn(g)}`).join("")}
+    <button class="btn wide alt" id="cgClose">關閉</button>`);
+  $("cgClose").onclick = closeSheet;
+}
+document.addEventListener("click", (e) => { if (e.target.closest?.("[data-callguide]")) openCallGuide(); });
+
 // ---------- 隱私說明：誰看得到什麼 ----------
 function openPrivacy() {
   openSheet(`
@@ -3035,7 +3127,7 @@ async function devHooks() {
 }
 
 window.__cw = S; // 方便除錯 / 測試
-window.__cwt = { openPet, touchPet, spawnPet, updatePets, dropPlayer, blockedAt, freeSpot, startRoute, stopRoute, planRoute, placeNpc, spawnNpcs, myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
+window.__cwt = { openPerks, openPerk, loadPerks, perkFor, openCallGuide, openPet, touchPet, spawnPet, updatePets, dropPlayer, blockedAt, freeSpot, startRoute, stopRoute, planRoute, placeNpc, spawnNpcs, myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
   visibleReports, villageAt, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
   policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, startTutorial, endTutorial, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
 init();
