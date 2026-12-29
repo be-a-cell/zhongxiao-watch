@@ -3422,7 +3422,7 @@ function openNews() {
       <div class="row">${NEWS_PINNED.links.map((l) => `<a class="btn alt" href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a>`).join("")}${SPONSOR_URL && !IS_APP ? `<button class="btn" id="nwSponsor">贊助催更</button>` : ""}</div></div>
     <button class="btn wide road-btn" id="nwRoad">🏁 開發進度・投票決定先做什麼</button>
     <h3>更新公告</h3>
-    ${NEWS_UPDATES.map((n) => `<div class="news-item"><span class="muted">${md(n.date)}</span> <b>${esc(n.title)}</b><ul>${n.items.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>`).join("")}
+    ${NEWS_UPDATES.map((n) => `<details class="news-item news-fold"><summary><span class="muted">${md(n.date)}</span> <b>${esc(n.title)}</b></summary><ul>${n.items.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></details>`).join("")}
     <button class="btn wide alt" id="nwClose">關閉</button>`, true);
   $("nwClose").onclick = closeSheet;
   if ($("nwSponsor")) $("nwSponsor").onclick = openSponsor;

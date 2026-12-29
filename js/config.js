@@ -234,6 +234,11 @@ export const NEWS_PROGRESS = [
 //   id 只能用英文小寫、數字、_（後台用來計票，改了票數會歸零）
 export const ROADMAP = [
   { id: "pet", title: "寵物系統", text: "養一隻自己的貓或狗，帶牠一起巡守。", goal: 100 },
+  { id: "river", title: "河堤路線", text: "記錄河堤上的路燈、廁所、椅子、好看的風景，散步騎車前先看。", goal: 100 },
+  { id: "temple", title: "廟宇拜拜", text: "汐止的廟和拜拜的日子，到廟裡可以拜拜。", goal: 100 },
+  { id: "library", title: "圖書館", text: "圖書館的位置、開放時間和活動。", goal: 100 },
+  { id: "fire", title: "消防局", text: "消防分隊的位置和聯絡方式。", goal: 100 },
+  { id: "flood", title: "災害警示", text: "標出容易淹水的路段，下大雨時提醒繞路。", goal: 100 },
 ];
 export const ROAD_SETTLE = ["06-30", "12-31"];
 export const NEWS_UPDATES = [

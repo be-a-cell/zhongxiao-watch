@@ -82,6 +82,11 @@ body.lg-min #legend { display: none; }
 .toast { background: rgba(43,45,66,0.94); color: #fff; padding: 8px 14px; border-radius: 10px; font-size: 13px; max-width: 88vw; display: flex; align-items: center; gap: 8px; animation: pop 0.25s ease-out; }
 @keyframes pop { from { transform: translateY(8px); opacity: 0; } }
 
+.news-fold summary { cursor: pointer; list-style: none; padding: 4px 0; }
+.news-fold summary::-webkit-details-marker { display: none; }
+.news-fold summary::after { content: " ▾"; color: #94a3b8; font-size: 12px; }
+.news-fold[open] summary::after { content: " ▴"; }
+.news-fold ul { margin: 4px 0 6px; }
 #bottombar {
   position: fixed; z-index: 5; left: 0; right: 0; bottom: 0;
   display: flex; align-items: center; justify-content: center; gap: 18px;
