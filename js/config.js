@@ -11,10 +11,10 @@ export const HOME_VILLAGE = "忠孝里";
 // 贊助：綠界收款連結，一個金額一個網址；amount 0 = 讓對方自己填金額。全部留空 = 選單不顯示「贊助」。
 // Google Play 版不顯示（Play 規定 App 內贊助要用 Play 付款）。
 export const SPONSOR_LINKS = [
-  { amount: 30, url: "" },
-  { amount: 50, url: "" },
-  { amount: 100, url: "" },
-  { amount: 0, url: "" },
+  { amount: 30, url: "https://p.ecpay.com.tw/403A403" },
+  { amount: 50, url: "https://p.ecpay.com.tw/0D10747" },
+  { amount: 100, url: "https://p.ecpay.com.tw/4B8B6C2" },
+  { amount: 0, url: "https://p.ecpay.com.tw/5759650" },
 ];
 export const SPONSOR_URL = SPONSOR_LINKS.some((l) => l.url) ? "set" : "";
 // 管理者 Email：里長或查核單位來信索取陳情資料
