@@ -120,6 +120,8 @@ async function init() {
   refreshSocial();
   loadPerks();
   newsDot();
+  inboxDot();
+  setInterval(() => checkPerkRemind(), 60000);
   const h = location.hash.slice(1).split(",");
   if (h.includes("demo") && !api.isOnline()) {
     if (h.includes("detail") && S.reports[0]) openDetail(S.reports[0]);
@@ -230,6 +232,7 @@ async function refreshReports() {
     S.lastRefresh = Date.now();
     const pending = S.reports.filter((r) => r.pending || r.practice);
     S.reports = [...list.map((r) => ({ ...r, ...S.geo.toXY(+r.lat, +r.lon) })), ...pending];
+    checkWatched();
     if (api.isOnline()) await Promise.all(list.map((r) => api.adoptMine(r).catch(() => {})));
     buildLegend();
   } catch (e) {
@@ -504,6 +507,7 @@ function bindInput() {
   $("btnReport").onclick = () => openReportForm();
   $("btnMissions").onclick = openMissions;
   $("btnPerks").onclick = () => openPerks();
+  $("btnInbox").onclick = () => openInbox();
   $("btnMenu").onclick = openMenu;
   $("btnView").onclick = () => {
     const i = VIEWS.findIndex((v) => v.id === S.view);
@@ -1386,8 +1390,83 @@ function showUnlocked(list) {
 // 最近的通知（只存在這支手機）
 const NOTE_KEY = "cw_notes_v1";
 const myNotes = () => { try { return JSON.parse(localStorage.getItem(NOTE_KEY) || "[]"); } catch { return []; } };
-function addNote(text) {
-  localStorage.setItem(NOTE_KEY, JSON.stringify([{ at: new Date().toISOString(), text }, ...myNotes()].slice(0, 20)));
+function addNote(text, type = "") {
+  localStorage.setItem(NOTE_KEY, JSON.stringify([{ at: new Date().toISOString(), text, type }, ...myNotes()].slice(0, 30)));
+  inboxDot();
+}
+
+// ---------- 通知：悄悄話的回覆、證據審核通過、關注的事件改善、想參加的活動倒數 ----------
+const INBOX_SEEN = "cw_inbox_seen_v1", WATCH_DONE = "cw_watch_done_v1", PERK_REMIND = "cw_perk_remind_v1";
+const readObj = (k) => { try { return JSON.parse(localStorage.getItem(k) || "{}") || {}; } catch { return {}; } };
+function inboxDot() {
+  const el = $("inboxDot"); if (!el) return;
+  const seen = localStorage.getItem(INBOX_SEEN) || "";
+  el.classList.toggle("hidden", !myNotes().some((n) => n.at > seen));
+}
+// 想參加的活動：開始、結束時間
+function perkSpan(p) {
+  const [t0, t1] = String(p.time || "").split(/[–~-]/).map((x) => x.trim());
+  const ok = (t) => /^\d{1,2}:\d{2}$/.test(t || "");
+  const start = new Date(`${p.date}T${ok(t0) ? t0.padStart(5, "0") : "00:00"}`);
+  const end = new Date(`${p.end || p.date}T${ok(t1) ? t1.padStart(5, "0") : "23:59"}`);
+  return { start, end, t0: ok(t0) ? t0 : "" };
+}
+function perkCountdown(p, now = new Date()) {
+  const { start, end, t0 } = perkSpan(p);
+  if (isNaN(start) || now > end) return null;
+  if (now >= start) return { text: "進行中", now: true };
+  const day = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const dd = Math.round((day(start) - day(now)) / 864e5);
+  if (dd >= 2) return { text: `還有 ${dd} 天`, dd };
+  if (dd === 1) return { text: `明天${t0 ? " " + t0 : ""}`, dd };
+  const min = Math.max(1, Math.round((start - now) / 60000));
+  return { text: t0 ? `今天 ${t0}・還有 ${min >= 60 ? `${Math.floor(min / 60)} 小時 ` : ""}${min % 60} 分` : "今天", dd };
+}
+const joinedPerks = () => { const acts = api.perkActs(); return (S.perks || []).filter((p) => acts[`${p.id}:join`]); };
+// 活動前一天、當天各提醒一次
+function checkPerkRemind(now = new Date()) {
+  const done = readObj(PERK_REMIND);
+  let changed = false;
+  for (const p of joinedPerks()) {
+    const c = perkCountdown(p, now);
+    if (!c || c.now || c.dd > 1) continue;
+    const stage = c.dd === 1 ? "tomorrow" : "today";
+    if (done[p.id] === stage || (done[p.id] === "today" && stage === "tomorrow")) continue;
+    done[p.id] = stage; changed = true;
+    const t = perkSpan(p).t0;
+    const msg = `⏰ ${stage === "today" ? "今天" : "明天"}${t ? " " + t : ""}：${p.title}`;
+    addNote(msg, "perkRemind"); toast(msg, "#b45309");
+  }
+  if (changed) localStorage.setItem(PERK_REMIND, JSON.stringify(done));
+}
+// 關注的事件改善了
+function checkWatched() {
+  const done = readObj(WATCH_DONE);
+  let changed = false;
+  for (const r of S.reports) {
+    if (done[r.id] || !api.hasVoted(r.id, "watch") || !isResolved(r)) continue;
+    done[r.id] = 1; changed = true;
+    const msg = `✨ 你關注的${CAT[r.cat]?.name || "事件"}（${placeText(r.x, r.y, r)}）已改善`;
+    addNote(msg, "watch"); toast(msg, "#16a34a");
+  }
+  if (changed) localStorage.setItem(WATCH_DONE, JSON.stringify(done));
+}
+function openInbox() {
+  checkPerkRemind();
+  const seen = localStorage.getItem(INBOX_SEEN) || "";
+  const pk = joinedPerks().map((p) => ({ p, c: perkCountdown(p) })).filter((x) => x.c).sort((a, b) => perkSpan(a.p).start - perkSpan(b.p).start);
+  const notes = myNotes();
+  openSheet(`
+    <h2>通知</h2>
+    ${pk.length ? `<h3>我想參加的活動</h3>${pk.map(({ p, c }) => `<button class="inbox-pk" data-ipk="${esc(p.id)}"><span><b>${esc(p.title)}</b><br><small class="muted">${+p.date.slice(5, 7)}/${+p.date.slice(8, 10)}${p.time ? " " + esc(p.time) : ""}</small></span><span class="cd${c.now ? " now" : ""}">${esc(c.text)}</span></button>`).join("")}` : ""}
+    <h3>最近通知</h3>
+    ${notes.length ? notes.map((n) => `<div class="inbox-note${n.at > seen ? " new" : ""}"><p>${esc(n.text)}</p><small>${fmtTime(n.at)}</small></div>`).join("") : `<p class="muted">還沒有通知</p>`}
+    <p class="muted inbox-sec">會通知你：悄悄話的回覆、上傳的照片審核通過、關注的事件改善、想參加的活動倒數。</p>
+    <button class="btn wide alt" id="ibClose">關閉</button>`, true);
+  localStorage.setItem(INBOX_SEEN, new Date().toISOString());
+  inboxDot();
+  $("ibClose").onclick = closeSheet;
+  document.querySelectorAll("[data-ipk]").forEach((b) => (b.onclick = () => { const p = (S.perks || []).find((x) => x.id === b.dataset.ipk); if (p) openPerk(p); }));
 }
 function showLevelUp(L) {
   S.fx = { until: performance.now() + 2200 };
@@ -1646,6 +1725,8 @@ async function refreshSocial() {
       if (n.type === "picked") { track("picked"); toast(`🌸 ${n.text}（+${POINTS.picked}）`, "#db2777"); addNote(`🌸 ${n.text}`); }
       else if (n.type === "invite") { track("invite"); toast(`🎉 ${n.text}（+${POINTS.invite}）`, "#16a34a"); addNote(`🎉 ${n.text}`); }
       else if (["perk", "perkOk", "perkReport"].includes(n.type)) { track(n.type); toast(`🎉 ${n.text}（+${POINTS[n.type]}）`, "#16a34a"); addNote(`🎉 ${n.text}`); }
+      else if (n.type === "reply") { toast("💬 管理者回覆了你的悄悄話，看「通知」", "#2563eb"); addNote(`💬 ${n.text}`, "reply"); }
+      else if (n.type === "evidence") { toast(`✅ ${n.text}`, "#16a34a"); addNote(`✅ ${n.text}`, "evidence"); }
     }
   } catch { /* 下次再讀 */ }
 }
@@ -2937,6 +3018,7 @@ const TUT_TOPICS = [
     { target: () => $("legend")?.querySelector(".chip"), text: "點一下種類，可以<b>隱藏或顯示</b>這一種回報。<br>後面的數字是最近的件數。", next: "下一步" },
   ] },
   { id: "top", name: "右上的好康、任務、選單", steps: [
+    { target: tutEl("btnInbox"), text: "<b>通知</b>：悄悄話的回覆、照片審核通過、關注的事件改善、想參加的活動倒數，都在這裡。<br>有紅點就是有新通知。", next: "下一步" },
     { target: tutEl("btnPerks"), text: "<b>好康</b>：各里的活動、市集、校慶、優惠消息。<br>可以按愛心、按「我想參加」，也可以自己發布活動。<br>有小紅點就是有新消息。", next: "下一步" },
     { target: tutEl("btnMissions"), text: "<b>任務</b>：每天的小任務。<br>完成會拿經驗值、升等級，也能看你的居民和背包。", next: "下一步" },
     { target: tutEl("btnMenu"), text: "<b>選單</b>：常見問題（像是該打 110 還是派出所）、<br>里長電話、邀請好友、再看一次教學，都在這裡。", next: "下一步" },
@@ -3060,6 +3142,7 @@ async function loadPerks() {
     .sort((a, b) => (a.date || "").localeCompare(b.date || ""));
   S.perksAt = Date.now();
   perkDot();
+  checkPerkRemind();
 }
 function perkDot() {
   const seen = perkSeen(), mine = api.myPerks();
@@ -3448,7 +3531,7 @@ function openWhisper(about = null, kind = "") {
   const where = about ? `${CAT[about.cat]?.name || ""}・${placeText(about.x, about.y, about)}` : "";
   openSheet(`
     <h2>悄悄話</h2>
-    <p class="muted">只有管理者看得到・你的 ID：<b>${api.anonId()}</b></p>
+    <p class="muted">只有管理者看得到・你的 ID：<b>${api.anonId()}</b><br>我們看過會回覆，回覆會出現在右上「通知」。</p>
     ${about ? `<p class="muted">關於：${esc(where)}</p>` : ""}
     <select id="wKind">${api.WHISPER_KINDS.map((k) => `<option ${k === kind ? "selected" : ""}>${k}</option>`).join("")}</select>
     <textarea id="wText" maxlength="${api.WHISPER_MAX}" placeholder="想跟管理者說的話"></textarea>
@@ -3517,5 +3600,5 @@ async function devHooks() {
 window.__cw = S; // 方便除錯 / 測試
 window.__cwt = { openPerks, openPerk, openPerkForm, openPerkReport, loadPerks, perkFor, openCallGuide, openPet, touchPet, spawnPet, updatePets, dropPlayer, blockedAt, freeSpot, startRoute, stopRoute, planRoute, placeNpc, spawnNpcs, myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
   visibleReports, villageAt, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
-  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, openNews, openRoadmap, nextSettle, openInfoFix, spawnGod, giveBless, updateGod, startTutorial, endTutorial, openTutMenu, openFaq, faqItems, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
+  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, openNews, openRoadmap, openInbox, perkCountdown, checkPerkRemind, checkWatched, inboxDot, addNote, nextSettle, openInfoFix, spawnGod, giveBless, updateGod, startTutorial, endTutorial, openTutMenu, openFaq, faqItems, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
 init();
