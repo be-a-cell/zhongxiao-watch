@@ -319,8 +319,17 @@ function buildLegend() {
 }
 // 類別清單：滑到底就不顯示下方淡出；滑鼠也能按住拖曳（手機用手指滑）
 function legendFade() { const el = $("legend"); el.classList.toggle("end", el.scrollTop + el.clientHeight >= el.scrollHeight - 2); }
+// 種類清單收合（記在這支手機）
+const LEGEND_MIN = "cw_legend_min";
+function setLegendMin(on) {
+  document.body.classList.toggle("lg-min", on);
+  $("legendTog").textContent = on ? "種類 ▾" : "種類 ▴";
+  localStorage.setItem(LEGEND_MIN, on ? "1" : "");
+}
 function bindLegend() {
   const el = $("legend");
+  setLegendMin(localStorage.getItem(LEGEND_MIN) === "1");
+  $("legendTog").onclick = () => setLegendMin(!document.body.classList.contains("lg-min"));
   el.addEventListener("scroll", legendFade);
   let y0 = null, t0 = 0;
   el.addEventListener("pointerdown", (e) => { if (e.pointerType !== "mouse") return; y0 = e.clientY; t0 = el.scrollTop; el.dragged = false; });
@@ -3612,5 +3621,5 @@ async function devHooks() {
 window.__cw = S; // 方便除錯 / 測試
 window.__cwt = { openPerks, openPerk, openPerkForm, openPerkReport, loadPerks, perkFor, openCallGuide, openPet, touchPet, spawnPet, updatePets, dropPlayer, blockedAt, freeSpot, startRoute, stopRoute, planRoute, placeNpc, spawnNpcs, myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
   visibleReports, villageAt, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
-  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, openNews, openRoadmap, openInbox, perkCountdown, checkPerkRemind, checkWatched, inboxDot, addNote, nextSettle, openInfoFix, spawnGod, giveBless, updateGod, startTutorial, endTutorial, openTutMenu, openFaq, faqItems, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
+  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, openNews, openRoadmap, setLegendMin, openInbox, perkCountdown, checkPerkRemind, checkWatched, inboxDot, addNote, nextSettle, openInfoFix, spawnGod, giveBless, updateGod, startTutorial, endTutorial, openTutMenu, openFaq, faqItems, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
 init();

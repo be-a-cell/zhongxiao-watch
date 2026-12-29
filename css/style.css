@@ -41,7 +41,7 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
 /* 類別：左上角直排，畫面上顯示 5 個，其餘上下滑動；點一下切換要不要在地圖上顯示 */
 #legend {
   position: fixed; z-index: 5; left: 8px;
-  top: calc(env(safe-area-inset-top) + 58px + var(--tk));
+  top: calc(env(safe-area-inset-top) + 86px + var(--tk));
   display: flex; flex-direction: column; gap: 5px; padding: 4px;
   max-height: calc(5 * 28px + 4 * 5px + 8px); overflow-y: auto; overscroll-behavior: contain;
   scrollbar-width: none; touch-action: pan-y; cursor: grab;
@@ -49,6 +49,10 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
   -webkit-mask-image: linear-gradient(#000 85%, transparent); mask-image: linear-gradient(#000 85%, transparent);
 }
 #legend.end { -webkit-mask-image: none; mask-image: none; }
+/* 種類清單可以收合 */
+#legendTog { position: fixed; z-index: 5; left: 12px; top: calc(env(safe-area-inset-top) + 58px + var(--tk)); height: 24px; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--paper); font: inherit; font-size: 12px; color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
+body.lg-min #legend { display: none; }
 #legend::-webkit-scrollbar { display: none; }
 .chip {
   flex: none; display: flex; align-items: center; gap: 5px; height: 28px; box-sizing: border-box;
@@ -142,14 +146,14 @@ select, input[type=datetime-local] { font: inherit; font-size: 15px; padding: 8p
 
 #btnView {
   position: fixed; z-index: 5; right: 10px; top: calc(env(safe-area-inset-top) + 98px + var(--tk));
-  width: 62px; height: 58px; border-radius: 12px; border: 2px solid var(--ink); background: var(--paper);
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
-  font-size: 10px; box-shadow: 0 2px 6px rgba(0,0,0,0.2); padding: 0;
+  width: 46px; height: 46px; border-radius: 50%; border: 2px solid var(--ink); background: var(--paper);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  font-size: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.2); padding: 0;
 }
 #btnView.on { background: #2b2d42; color: #fff; }
-#needle { width: 0; height: 0; border-left: 7px solid transparent; border-right: 7px solid transparent; border-bottom: 18px solid #dc2626; position: relative; }
-#needle::after { content: ""; position: absolute; left: -7px; top: 18px; border-left: 7px solid transparent; border-right: 7px solid transparent; border-top: 10px solid #94a3b8; }
-#btnView #needle { margin-bottom: 8px; }
+#needle { width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent; border-bottom: 12px solid #dc2626; position: relative; }
+#needle::after { content: ""; position: absolute; left: -5px; top: 12px; border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 7px solid #94a3b8; }
+#btnView #needle { margin-bottom: 7px; }
 #levelUp {
   position: fixed; z-index: 7; left: 50%; top: 34%; transform: translateX(-50%);
   background: linear-gradient(#fde68a, #f59e0b); color: #3b2604; border: 3px solid #fff; border-radius: 16px;
