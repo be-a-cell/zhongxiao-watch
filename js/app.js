@@ -2715,8 +2715,12 @@ async function uploadEvidence(r, f) {
     // 有些手機的錄音檔沒有標準格式名稱，依副檔名補上
     if (kind === "audio" && /^data:audio\/(x-)?m4a/.test(data)) data = data.replace(/^data:audio\/(x-)?m4a/, "data:audio/mp4");
     const face = Boolean($("dEvFace")?.checked);
-    await api.uploadEvidence(r.id, data, face);
-    toast(face ? `${EV_NAME[kind]}已送出，只在陳情時提供` : `${EV_NAME[kind]}已送出，審核通過後會顯示`);
+    const res = await api.uploadEvidence(r.id, data, face);
+    const st = res && res.status;
+    if (st === "通過") { toast(`✅ ${EV_NAME[kind]}已通過，放在地圖上`, "#16a34a"); refreshReports(); }
+    else if (st === "僅陳情") toast(`${EV_NAME[kind]}已收到，有人臉或車牌，只在陳情時提供`);
+    else if (st === "退回") toast(`${EV_NAME[kind]}沒有通過${res.reason ? "：" + res.reason : ""}`);
+    else toast(face ? `${EV_NAME[kind]}已送出，只在陳情時提供` : `${EV_NAME[kind]}已送出，審核通過後會顯示`);
   } catch (e) { toast("上傳失敗：" + e.message); }
   if ($("dEvAdd")) { $("dEvAdd").disabled = false; $("dEvAdd").textContent = "上傳照片／錄音／影片"; }
 }
