@@ -16,7 +16,9 @@ export const SPONSOR_LINKS = [
   { amount: 100, url: "https://p.ecpay.com.tw/4B8B6C2" },
   { amount: 0, url: "https://p.ecpay.com.tw/5759650" },
 ];
-export const SPONSOR_URL = SPONSOR_LINKS.some((l) => l.url) ? "set" : "";
+// 綠界收款審核通過後改成 true，選單才會出現「贊助」
+export const SPONSOR_ON = false;
+export const SPONSOR_URL = SPONSOR_ON && SPONSOR_LINKS.some((l) => l.url) ? "set" : "";
 // 管理者 Email：里長或查核單位來信索取陳情資料
 export const CONTACT_EMAIL = "leafbyte.studio.tw@gmail.com";
 export const GOOGLE_CLIENT_ID = "";
