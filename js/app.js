@@ -820,30 +820,41 @@ const lampPhase = (r) => { let h = 0; const s = String(r.id || r.x); for (let i 
 export const lampPower = (r) => Math.min(1, Math.sqrt((+r.metoo || 0) + (+r.watch || 0) + (+r.called || 0) + (+r.merged || 0)) / 4);
 // 燈的大小跟著比例尺：縮小時變小免得擠在一起，最小 2.2、最大 6 像素（平安白光是它的 4.2 倍）
 const lampR = () => Math.max(2.2, Math.min(6, 4.5 * Math.pow(S.cam.scale / 0.6, 0.35)));
+// 燈的顏色：已改善 = 黃；再犯 = 紅；有人通報 = 橘；其他事件 = 綠
+// [光暈, 中段, 外圈, 燈心] RGB
+export const LAMP_TONES = {
+  done: [[255, 225, 130], [253, 224, 96], [250, 204, 21], [255, 248, 200]],
+  event: [[120, 240, 150], [74, 222, 128], [34, 197, 94], [225, 255, 232]],
+  called: [[255, 175, 90], [251, 146, 60], [249, 115, 22], [255, 236, 212]],
+  again: [[255, 110, 100], [248, 113, 113], [239, 68, 68], [255, 222, 218]],
+};
+export const lampTone = (r) => isAlarm(r) ? "again" : isResolved(r) ? "done" : +r.called > 0 ? "called" : "event";
 function drawLamps(ctx, V, t) {
   const R = lampR(), pts = [];
   for (const r of visibleReports()) {
     const s = S.r.toScreenV(V, r.x, r.y);
     if (s.x < -40 || s.y < -40 || s.x > S.r.w + 40 || s.y > S.r.h + 40) continue;
-    pts.push([s.x, s.y, 0.6 + 0.4 * Math.sin(t * 2.2 + (r._ph ??= lampPhase(r))), lampPower(r)]);
+    pts.push([s.x, s.y, 0.6 + 0.4 * Math.sin(t * 2.2 + (r._ph ??= lampPhase(r))), lampPower(r), LAMP_TONES[lampTone(r)]]);
   }
   pts.sort((a, b) => a[3] - b[3]);   // 亮的畫在上面
+  const rgb = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
   ctx.save(); ctx.globalCompositeOperation = "lighter";
-  for (const [x, y, tw, p] of pts) {
+  for (const [x, y, tw, p, k] of pts) {
     const gr = R * (2.6 + 2.4 * p);
     const g = ctx.createRadialGradient(x, y, 0, x, y, gr);
-    g.addColorStop(0, `rgba(255,225,130,${(0.28 + 0.4 * p) * tw})`); g.addColorStop(1, "rgba(253,224,71,0)");
+    g.addColorStop(0, rgb(k[0], (0.28 + 0.4 * p) * tw)); g.addColorStop(1, rgb(k[2], 0));
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, gr, 0, Math.PI * 2); ctx.fill();
   }
-  // 燈心：統一黃色，中間偏白（越多人越白、越大），往外漸層淡掉，沒有硬邊
+  // 燈心：中間偏白（越多人越白、越大），往外漸層淡掉，沒有硬邊
   ctx.globalCompositeOperation = "source-over";
-  for (const [x, y, tw, p] of pts) {
+  for (const [x, y, tw, p, k] of pts) {
     const cr = R * (1.5 + 0.8 * p), a = 0.75 + 0.25 * tw;
+    const c0 = k[3].map((v) => v + (255 - v) * p | 0);
     const g = ctx.createRadialGradient(x, y, 0, x, y, cr);
-    g.addColorStop(0, `rgba(255,${248 + 7 * p | 0},${200 + 50 * p | 0},${a})`);
-    g.addColorStop(0.25 + 0.2 * p, `rgba(253,224,96,${a * (0.85 + 0.15 * p)})`);
-    g.addColorStop(0.7, `rgba(250,204,21,${a * 0.35})`);
-    g.addColorStop(1, "rgba(250,204,21,0)");
+    g.addColorStop(0, rgb(c0, a));
+    g.addColorStop(0.25 + 0.2 * p, rgb(k[1], a * (0.85 + 0.15 * p)));
+    g.addColorStop(0.7, rgb(k[2], a * 0.35));
+    g.addColorStop(1, rgb(k[2], 0));
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, cr, 0, Math.PI * 2); ctx.fill();
   }
   ctx.restore();
@@ -3880,7 +3891,7 @@ async function devHooks() {
 }
 
 window.__cw = S; // 方便除錯 / 測試
-window.__cwt = { openPerks, openPerk, openPerkForm, openPerkReport, loadPerks, perkFor, openCallGuide, openPet, touchPet, spawnPet, updatePets, dropPlayer, blockedAt, freeSpot, startRoute, stopRoute, planRoute, placeNpc, spawnNpcs, myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
+window.__cwt = { lampTone, LAMP_TONES, openPerks, openPerk, openPerkForm, openPerkReport, loadPerks, perkFor, openCallGuide, openPet, touchPet, spawnPet, updatePets, dropPlayer, blockedAt, freeSpot, startRoute, stopRoute, planRoute, placeNpc, spawnNpcs, myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
   visibleReports, villageAt, isOutside, openPerkBatch, perkRows, twXY, OUTSIDE_CHANNELS, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
   policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, openNews, openRoadmap, setLegendMin, setNight, setLamp, loadSafeSpots, lampPower, lampR, safeLampHint, safeFade, clusters, updateScaleBar, openInbox, perkCountdown, checkPerkRemind, checkWatched, inboxDot, addNote, nextSettle, openInfoFix, spawnGod, giveBless, updateGod, startTutorial, endTutorial, openTutMenu, openFaq, faqItems, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
 init();
