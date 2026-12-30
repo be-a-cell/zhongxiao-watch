@@ -29,9 +29,22 @@ const VIEWS = [
 ];
 const SET_KEY = "cw_settings_v1";
 const loadSettings = () => { try { return { joy: "left", ...JSON.parse(localStorage.getItem(SET_KEY) || "{}") }; } catch { return { joy: "left" }; } };
+const FZ = { 1: 1, 2: 1.15, 3: 1.3 };   // 字的大小：小、中、大
 function applySettings() {
   document.body.classList.toggle("joy-right", S.settings.joy === "right");
+  const fz = FZ[S.settings.fz] || 1;
+  document.documentElement.style.setProperty("--fz", fz);
+  fitTopbar();
 }
+// 上方列：手機寬度不夠或字放大時，標題一行、按鈕一行；地圖上其他按鈕跟著上方列的高度往下排
+function fitTopbar() {
+  const tb = $("topbar");
+  if (!tb) return;
+  document.body.classList.toggle("tb2", (FZ[S.settings?.fz] || 1) > 1 || innerWidth < 480);
+  document.documentElement.style.setProperty("--tbh", Math.round(tb.getBoundingClientRect().bottom) + "px");
+}
+addEventListener("resize", () => fitTopbar());
+if (window.ResizeObserver && $("topbar")) new ResizeObserver(() => fitTopbar()).observe($("topbar"));
 
 const S = {
   map: null, geo: null, r: null, vil: null,
@@ -2062,6 +2075,7 @@ function openMenu() {
     <button class="menu-item" id="mIcons">圖示說明</button>
     <button class="menu-item" id="mPrivacy">隱私說明</button>
     <button class="menu-item" id="mAbout">資料來源</button>
+    <div class="menu-item setting"><span>字的大小</span><span class="fz-pick">${[1, 2, 3].map((n) => `<button class="${(S.settings.fz || 1) === n ? "sel" : ""}" data-fz="${n}" aria-label="${["小", "中", "大"][n - 1]}">字</button>`).join("")}</span></div>
     ${SPONSOR_URL && !IS_APP ? `<button class="menu-item" id="mSponsor">贊助</button>` : ""}
     <button class="btn wide alt" id="mClose">關閉</button>
     <p class="menu-foot">Leafbyte 工作室 獨立開發</p>`, true);
@@ -2075,6 +2089,12 @@ function openMenu() {
     localStorage.setItem(SET_KEY, JSON.stringify(S.settings));
     applySettings();
     document.querySelectorAll("[data-joy]").forEach((x) => x.classList.toggle("sel", x === b));
+  }));
+  document.querySelectorAll("[data-fz]").forEach((b) => (b.onclick = () => {
+    S.settings.fz = +b.dataset.fz;
+    localStorage.setItem(SET_KEY, JSON.stringify(S.settings));
+    applySettings();
+    document.querySelectorAll("[data-fz]").forEach((x) => x.classList.toggle("sel", x === b));
   }));
   $("mRole").onclick = () => openProfile(false);
   $("mFilter").onclick = openFilter;
@@ -3639,14 +3659,14 @@ async function openRoadmap(counts) {
   const list = ROADMAP.map((r) => ({ ...r, n: Math.max(0, +counts[r.id] || 0) })).sort((a, b) => b.n / b.goal - a.n / a.goal);
   openSheet(`
     <h2>開發進度</h2>
-    ${NEWS_PROGRESS.length ? `<h3>正在做</h3>${NEWS_PROGRESS.map((n) => `<div class="news-item"><b>${esc(n.title)}</b><span class="news-state">${esc(n.state)}</span><div class="muted" style="font-size:14px">${esc(n.text)}</div></div>`).join("")}` : ""}
+    ${NEWS_PROGRESS.length ? `<h3>正在做</h3>${NEWS_PROGRESS.map((n) => `<div class="news-item"><b>${esc(n.title)}</b><span class="news-state">${esc(n.state)}</span><div class="muted" style="font-size:calc(14px * var(--fz))">${esc(n.text)}</div></div>`).join("")}` : ""}
     <h3>投票中</h3>
     <p class="muted road-rule">還沒開始做的系統。票數跑到終點就開始做；沒跑到的每半年結算一次，票最多的先做。一人一票，可以改投。<br>下次結算：${nextSettle()}</p>
     ${list.map((r) => {
       const pct = Math.min(100, (r.n / r.goal) * 100), me = mine === r.id;
       return `<div class="road-item">
         <div class="road-head"><b>${esc(r.title)}</b><span class="road-n">${r.n} / ${r.goal} 票</span></div>
-        <div class="muted" style="font-size:14px">${esc(r.text)}</div>
+        <div class="muted" style="font-size:calc(14px * var(--fz))">${esc(r.text)}</div>
         <div class="race"><span class="race-start">起點</span><div class="race-lane"><i class="race-runner${me ? " me" : ""}" data-pct="${pct}"></i></div><span class="race-end">🏁</span></div>
         <button class="btn ${me ? "alt" : ""}" data-road="${esc(r.id)}" ${me ? "disabled" : ""}>${me ? "✓ 已投這項" : mine ? "改投這項" : "投一票"}</button>
       </div>`;
@@ -3897,7 +3917,7 @@ async function devHooks() {
 }
 
 window.__cw = S; // 方便除錯 / 測試
-window.__cwt = { openFilter, lampTone, LAMP_TONES, openPerks, openPerk, openPerkForm, openPerkReport, loadPerks, perkFor, openCallGuide, openPet, touchPet, spawnPet, updatePets, dropPlayer, blockedAt, freeSpot, startRoute, stopRoute, planRoute, placeNpc, spawnNpcs, myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
+window.__cwt = { openMenu, closeSheet, openFilter, lampTone, LAMP_TONES, openPerks, openPerk, openPerkForm, openPerkReport, loadPerks, perkFor, openCallGuide, openPet, touchPet, spawnPet, updatePets, dropPlayer, blockedAt, freeSpot, startRoute, stopRoute, planRoute, placeNpc, spawnNpcs, myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
   visibleReports, villageAt, isOutside, openPerkBatch, perkRows, twXY, OUTSIDE_CHANNELS, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
   policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, openNews, openRoadmap, setLegendMin, setNight, setLamp, loadSafeSpots, lampPower, lampR, safeLampHint, safeFade, clusters, updateScaleBar, openInbox, perkCountdown, checkPerkRemind, checkWatched, inboxDot, addNote, nextSettle, openInfoFix, spawnGod, giveBless, updateGod, startTutorial, endTutorial, openTutMenu, openFaq, faqItems, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
 init();
