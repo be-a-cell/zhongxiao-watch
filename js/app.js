@@ -510,14 +510,15 @@ function bindInput() {
     const r = joy.getBoundingClientRect();
     let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
     const m = Math.hypot(dx, dy), max = r.width / 2 - 10;
+    S.joyRun = m > r.width / 2;   // 手指移到移動鍵外面：奔跑
     if (m > max) { dx *= max / m; dy *= max / m; }
     stick.style.transform = `translate(${dx}px, ${dy}px)`;
     S.joy = { x: dx / max, y: dy / max };
     S.moveTarget = null;
   };
-  joy.addEventListener("pointerdown", (e) => { joyId = e.pointerId; joy.setPointerCapture(e.pointerId); joyMove(e); });
+  joy.addEventListener("pointerdown", (e) => { joyId = e.pointerId; try { joy.setPointerCapture(e.pointerId); } catch { /* 沒有真的手指 */ } joyMove(e); });
   joy.addEventListener("pointermove", (e) => { if (e.pointerId === joyId) joyMove(e); });
-  const joyEnd = (e) => { if (e.pointerId !== joyId) return; joyId = null; S.joy = { x: 0, y: 0 }; stick.style.transform = ""; };
+  const joyEnd = (e) => { if (e.pointerId !== joyId) return; joyId = null; S.joy = { x: 0, y: 0 }; S.joyRun = false; stick.style.transform = ""; };
   joy.addEventListener("pointerup", joyEnd); joy.addEventListener("pointercancel", joyEnd);
 
   addEventListener("keydown", (e) => { if (e.target.tagName !== "TEXTAREA" && e.target.tagName !== "INPUT") S.keys.add(e.key.toLowerCase()); });
@@ -529,6 +530,7 @@ function bindInput() {
   $("btnMissions").onclick = openMissions;
   $("btnPerks").onclick = () => openPerks();
   $("btnInbox").onclick = () => openInbox();
+  $("btnWhisper").onclick = () => openWhisper();
   $("btnMenu").onclick = openMenu;
   $("btnLamp").onclick = () => setNight(!S.night);
   try { if (localStorage.getItem(NIGHT_KEY)) setNight(true); } catch { /* ignore */ }
@@ -922,7 +924,7 @@ function update(dt, now) {
       const dx = S.moveTarget.x - pl.x, dy = S.moveTarget.y - pl.y, d = Math.hypot(dx, dy);
       if (d < 1) S.moveTarget = null; else { vx = dx / d; vy = dy / d; }
     }
-    pl.running = screen ? S.keys.has("shift") : Boolean(S.moveTarget?.run);   // 方向鍵、搖桿按住 Shift 跑
+    pl.running = screen ? S.keys.has("shift") || Boolean(S.joyRun && (S.joy.x || S.joy.y)) : Boolean(S.moveTarget?.run);   // 方向鍵按住 Shift、手指移到搖桿外面就跑
     if (screen) {
       const c = Math.cos(S.cam.rot), s = Math.sin(S.cam.rot);
       vx = c * sx + s * sy; vy = -s * sx + c * sy;
@@ -1754,7 +1756,7 @@ function openMissions() {
     ${ms.filter((m) => !m.id.startsWith("d_")).map(row).join("")}
     <p class="muted" style="margin-top:10px">登入 +${POINTS.login}・回報 +${POINTS.report}・平安 +${POINTS.safe}・關注或我也遇到 +${POINTS.confirm}・通報 +${POINTS.call}・改善 +${POINTS.resolve}・完成任務 +${POINTS.mission}</p>
     <p class="muted">積極度：回報、通報、改善、平安、關注，以及路上事件主動處理。親近值：路上幫助別人。</p>
-    ${myNotes().length ? `<h3>最近</h3><div class="notes">${myNotes().slice(0, 5).map((n) => `<div><span>${esc(n.text)}</span><small>${fmtTime(n.at)}</small></div>`).join("")}</div>` : ""}
+    ${myNotes().length ? `<h3>最近</h3><div class="notes">${myNotes().slice(0, 3).map((n) => `<div><span>${esc(n.text)}</span><small>${fmtTime(n.at)}</small></div>`).join("")}</div>` : ""}
     <button class="btn wide" id="mInvite">邀請好友</button>
     <h3>${esc(roleOf().name)}等級</h3>
     <div class="levels">${LV.map((l, i) => `<span class="${i + 1 === L.lv ? "sel" : i + 1 < L.lv ? "past" : ""}">Lv${i + 1} ${l.name}</span>`).join("")}</div>
@@ -1818,6 +1820,7 @@ async function refreshSocial() {
       if (n.type === "picked") { track("picked"); toast(`🌸 ${n.text}（+${POINTS.picked}）`, "#db2777"); addNote(`🌸 ${n.text}`); }
       else if (n.type === "invite") { track("invite"); toast(`🎉 ${n.text}（+${POINTS.invite}）`, "#16a34a"); addNote(`🎉 ${n.text}`); }
       else if (["perk", "perkOk", "perkReport"].includes(n.type)) { track(n.type); toast(`🎉 ${n.text}（+${POINTS[n.type]}）`, "#16a34a"); addNote(`🎉 ${n.text}`); }
+      else if (n.type === "whisperOk") { track("whisperOk"); toast(`💬 ${n.text}（+${POINTS.whisperOk}）`, "#16a34a"); addNote(`💬 ${n.text}（+${POINTS.whisperOk}）`); }
       else if (n.type === "reply") { toast("💬 管理者回覆了你的悄悄話，看「通知」", "#2563eb"); addNote(`💬 ${n.text}`, "reply"); }
       else if (n.type === "evidence") { toast(`✅ ${n.text}`, "#16a34a"); addNote(`✅ ${n.text}`, "evidence"); }
     }
@@ -1959,7 +1962,6 @@ function openMenu() {
     <h2>選單</h2>
     <button class="menu-item" id="mNews">開發公告${newsNew() ? '<i class="dot-new"></i>' : ""}</button>
     <button class="menu-item" id="mFaq">常見問題（遇到狀況怎麼辦）</button>
-    <button class="menu-item" id="mWhisper">悄悄話</button>
     <button class="menu-item" id="mInviteM">邀請好友</button>
     <button class="menu-item" id="mChief">里長與派出所</button>
     <div class="menu-item setting"><span>移動鍵位置</span><span class="row"><button class="seg ${S.settings.joy === "left" ? "sel" : ""}" data-joy="left">左下</button><button class="seg ${S.settings.joy === "right" ? "sel" : ""}" data-joy="right">右下</button></span></div>
@@ -1974,7 +1976,6 @@ function openMenu() {
     <p class="menu-foot">Leafbyte 工作室 獨立開發</p>`, true);
   $("mFaq").onclick = () => openFaq();
   $("mNews").onclick = openNews;
-  $("mWhisper").onclick = () => openWhisper();
   $("mInviteM").onclick = openInvite;
   if ($("mSponsor")) $("mSponsor").onclick = openSponsor;
   $("mChief").onclick = () => openContacts(S.curVil || HOME_VILLAGE);
@@ -3411,7 +3412,11 @@ function openPerkRejected(d, reason) {
   $("prClose").onclick = closeSheet;
 }
 
-// ---------- 開發公告：置頂工作室與論壇、IG；開發進度；更新公告 ----------
+// ---------- 開發公告：置頂工作室與論壇、IG、FB；開發進度；更新公告 ----------
+const SOCIAL_ICON = {
+  fb: `<svg viewBox="0 0 40 40" aria-label="Facebook"><circle cx="20" cy="20" r="20" fill="#4267B2"/><path fill="#fff" d="M22.2 40V25.6h4.6l.7-5.4h-5.3v-3.4c0-1.6.4-2.6 2.7-2.6h2.8V9.4a38 38 0 0 0-4.1-.2c-4.1 0-6.9 2.5-6.9 7.1v3.9h-4.6v5.4h4.6V40z"/></svg>`,
+  ig: `<svg viewBox="0 0 40 40" aria-label="Instagram"><defs><radialGradient id="igg" cx="0.3" cy="1.07" r="1.2"><stop offset="0" stop-color="#fdf497"/><stop offset="0.1" stop-color="#fdf497"/><stop offset="0.5" stop-color="#fd5949"/><stop offset="0.68" stop-color="#d6249f"/><stop offset="1" stop-color="#285AEB"/></radialGradient></defs><rect width="40" height="40" rx="10" fill="url(#igg)"/><rect x="8" y="8" width="24" height="24" rx="7" fill="none" stroke="#fff" stroke-width="3"/><circle cx="20" cy="20" r="5.6" fill="none" stroke="#fff" stroke-width="3"/><circle cx="27.4" cy="12.6" r="1.8" fill="#fff"/></svg>`,
+};
 const NEWS_SEEN = "cw_news_seen_v1";
 const newsNew = () => NEWS_UPDATES.length && localStorage.getItem(NEWS_SEEN) !== NEWS_UPDATES[0].id;
 function newsDot() { $("menuDot")?.classList.toggle("hidden", !newsNew()); }
@@ -3423,7 +3428,8 @@ function openNews() {
     <h2>開發公告</h2>
     <div class="news-pin"><b>📌 ${esc(NEWS_PINNED.title)}</b><p>${esc(NEWS_PINNED.text)}</p>
       <p class="news-slow">${esc(NEWS_PINNED.slow)}${SPONSOR_URL && !IS_APP ? "" : "（贊助準備中）"}</p>
-      <div class="row">${NEWS_PINNED.links.map((l) => `<a class="btn alt" href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a>`).join("")}${SPONSOR_URL && !IS_APP ? `<button class="btn" id="nwSponsor">贊助催更</button>` : ""}</div></div>
+      <div class="row">${NEWS_PINNED.links.filter((l) => !l.icon).map((l) => `<a class="btn alt" href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a>`).join("")}${SPONSOR_URL && !IS_APP ? `<button class="btn" id="nwSponsor">贊助催更</button>` : ""}</div>
+      ${NEWS_PINNED.links.filter((l) => l.icon).map((l) => `<a class="social" href="${esc(l.url)}" target="_blank" rel="noopener">${SOCIAL_ICON[l.icon] || ""}<span>${esc(l.label)}</span></a>`).join("")}</div>
     <button class="btn wide road-btn" id="nwRoad">🏁 開發進度・投票決定先做什麼</button>
     <h3>更新公告</h3>
     ${NEWS_UPDATES.map((n) => `<details class="news-item news-fold"><summary><span class="muted">${md(n.date)}</span> <b>${esc(n.title)}</b></summary><ul>${n.items.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></details>`).join("")}
@@ -3441,7 +3447,7 @@ function nextSettle(now = new Date()) {
 }
 async function openRoadmap(counts) {
   if (!counts) {
-    openSheet(`<h2>開發進度</h2><p class="muted">讀取票數中…</p>`, true);
+    openSheet(`<h2>開發進度</h2><p class="muted">讀取票數中<span class="dots"><i>.</i><i>.</i><i>.</i></span></p>`, true);
     try { counts = await api.roadCounts(); } catch { counts = {}; }
     if ($("sheet").classList.contains("hidden")) return;
   }
