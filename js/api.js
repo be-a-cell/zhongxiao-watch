@@ -34,6 +34,30 @@ export function anonId() {
 
 export const isOnline = () => Boolean(API_URL);
 
+// 手機或網頁版：網頁版每天只能回報 WEB_DAILY 筆、不收通知（網址加 ?web / ?phone 可以強制切換，測試用）
+export const WEB_DAILY = 3;
+export function isPhone() {
+  const q = new URLSearchParams(location.search);
+  if (q.has("web")) return false;
+  if (q.has("phone")) return true;
+  if (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)) return true;
+  if (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)) return true;   // iPad 桌面模式
+  return navigator.maxTouchPoints > 0 && matchMedia("(pointer: coarse)").matches;
+}
+const WEB_COUNT = "cw_web_reports_v1";
+const dayKey = () => new Date().toLocaleDateString("sv");
+export function webReportsLeft() {
+  if (isPhone()) return Infinity;
+  const c = readJson(WEB_COUNT, {});
+  return Math.max(0, WEB_DAILY - (c.d === dayKey() ? c.n || 0 : 0));
+}
+function countWebReport() {
+  if (isPhone()) return;
+  const c = readJson(WEB_COUNT, {}), d = dayKey();
+  localStorage.setItem(WEB_COUNT, JSON.stringify({ d, n: (c.d === d ? c.n || 0 : 0) + 1 }));
+}
+export const WEB_LIMIT_MSG = `網頁版每天最多回報 ${WEB_DAILY} 筆，用手機可以回報更多`;
+
 const readJson = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || "null") ?? d; } catch { return d; } };
 const readLocal = () => readJson(LOCAL_KEY, []);
 const writeLocal = (list) => localStorage.setItem(LOCAL_KEY, JSON.stringify(list));
@@ -103,6 +127,7 @@ const distM = (a, b) => Math.hypot((a.lat - b.lat) * 110574, (a.lon - b.lon) * 1
 export async function addReport(r) {
   const fields = ["cat", "at", "freq", "lat", "lon", "road", "lane", "alley", "no", "sub", "floor", "village", "lamp", "plate"];
   const clean = Object.fromEntries(fields.map((k) => [k, r[k] ?? ""]));
+  if (webReportsLeft() <= 0) throw new Error(WEB_LIMIT_MSG);
   if (!API_URL) {
     const list = readLocal();
     const now = new Date().toISOString();
@@ -122,6 +147,7 @@ export async function addReport(r) {
       if (new Date(clean.at) > new Date(best.at || 0)) { best.at = clean.at; best.freq = clean.freq; }
       writeLocal(list);
       saveMine(best.id, "merge");
+      countWebReport();
       return { report: best, merged: true };
     }
     const item = { id: "L" + Date.now().toString(36), created: now, lastAt: now, metoo: 0, called: 0, watch: 0, merged: 0,
@@ -131,9 +157,11 @@ export async function addReport(r) {
     list.push(item);
     writeLocal(list);
     saveMine(item.id, "own");
+    countWebReport();
     return { report: item, merged: false };
   }
-  const data = await post({ action: "report", anon: anonId(), ...clean });
+  const data = await post({ action: "report", anon: anonId(), dev: isPhone() ? "phone" : "web", ...clean });
+  countWebReport();
   saveMine(data.report.id, data.merged ? "merge" : "own");
   return { report: data.report, merged: data.merged };
 }

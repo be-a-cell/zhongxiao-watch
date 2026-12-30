@@ -491,3 +491,6 @@ body.tb2 #topbar #btnMenu { flex: 0.7 1 0; }
 .fz-pick [data-fz="3"] { width: 54px; height: 54px; font-size: 23px; }
 body:not(.joy-right) #scaleBar { left: auto; right: 14px; }
 body:not(.joy-right) #scaleBar span { left: auto; right: 0; }
+
+/* 網頁版不收通知 */
+body.web #btnInbox { display: none; }

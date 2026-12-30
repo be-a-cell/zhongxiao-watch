@@ -32,6 +32,7 @@ const loadSettings = () => { try { return { joy: "left", ...JSON.parse(localStor
 const FZ = { 1: 1, 2: 1.15, 3: 1.3 };   // 字的大小：小、中、大
 function applySettings() {
   document.body.classList.toggle("joy-right", S.settings.joy === "right");
+  document.body.classList.toggle("web", !api.isPhone());   // 網頁版：沒有通知
   const fz = FZ[S.settings.fz] || 1;
   document.documentElement.style.setProperty("--fz", fz);
   fitTopbar();
@@ -603,6 +604,12 @@ function onTap(sx, sy) {
     Object.assign(S.draft.addr, { road: g.road, lane: g.lane, alley: g.alley });
     openReportForm(S.draft);
     return;
+  }
+  // 新手教學點練習圓點：優先打開練習回報（跟別人的回報疊在一起也一樣）
+  if (S.tut?.steps[S.tut.i]?.id === "practiceDot") {
+    const pr = practiceRect(), pr0 = S.reports.find((o) => o.practice);
+    const q = unproject(sx, sy);
+    if (pr && pr0 && Math.hypot(q.x - (pr.left + pr.width / 2), q.y - (pr.top + pr.height / 2)) < pr.width) return openDetail(pr0);
   }
   // 第一人稱：先看有沒有點到立起來的標記（後畫的在上面）
   const hit3 = (S.tap3d || []).filter((h) => Math.hypot(h.x - sx, h.y - sy) < h.r + 8).pop();
@@ -1634,6 +1641,7 @@ function showUnlocked(list) {
 const NOTE_KEY = "cw_notes_v1";
 const myNotes = () => { try { return JSON.parse(localStorage.getItem(NOTE_KEY) || "[]"); } catch { return []; } };
 function addNote(text, type = "") {
+  if (!api.isPhone()) return;   // 網頁版不收通知
   localStorage.setItem(NOTE_KEY, JSON.stringify([{ at: new Date().toISOString(), text, type }, ...myNotes()].slice(0, 30)));
   inboxDot();
 }
@@ -1668,6 +1676,7 @@ function perkCountdown(p, now = new Date()) {
 const joinedPerks = () => { const acts = api.perkActs(); return (S.perks || []).filter((p) => acts[`${p.id}:join`]); };
 // 活動前一天、當天各提醒一次
 function checkPerkRemind(now = new Date()) {
+  if (!api.isPhone()) return;
   const done = readObj(PERK_REMIND);
   let changed = false;
   for (const p of joinedPerks()) {
@@ -1728,6 +1737,7 @@ function openCheck(c, d) {
 
 // 關注的事件改善了
 function checkWatched() {
+  if (!api.isPhone()) return;
   const done = readObj(WATCH_DONE);
   let changed = false;
   for (const r of S.reports) {
@@ -2006,7 +2016,7 @@ async function refreshSocial() {
     const tried = new Set(S.flowers.filter((f) => f.tried).map((f) => f.id));
     S.flowers = list.map((f) => ({ ...f, ...S.geo.toXY(+f.lat, +f.lon), seed: seedOf(f.id), tried: tried.has(f.id) }));
   } catch { /* 花讀不到不影響地圖 */ }
-  if (!S.profile || !api.isOnline()) return;
+  if (!S.profile || !api.isOnline() || !api.isPhone()) return;   // 網頁版不收通知（留在後台，之後用手機看）
   try {
     for (const n of await api.fetchNotes()) {
       if (n.type === "picked") { track("picked"); toast(`🌸 ${n.text}（+${POINTS.picked}）`, "#db2777"); addNote(`🌸 ${n.text}`); }
@@ -2653,6 +2663,7 @@ export function fmtTime(iso) {
 const digits = (v, max = 4) => String(v || "").replace(/\D/g, "").replace(/^0+/, "").slice(0, max);
 
 function openReportForm(draft) {
+  if (!S.tut && api.webReportsLeft() <= 0) { toast(api.WEB_LIMIT_MSG); return; }
   if (!draft) {
     const g = guessAddress(S.player.x, S.player.y);
     draft = { cat: null, at: localInput(new Date()), freq: "once", x: S.player.x, y: S.player.y, picked: false,
@@ -2700,6 +2711,7 @@ function openReportForm(draft) {
     <div class="row"><input type="datetime-local" id="rAt" value="${esc(d.at)}" max="${localInput(new Date())}"><button class="seg" id="rNow">現在</button></div>
     <h3>頻率</h3>
     <div class="row" id="rFreq">${FREQ_OPTIONS.map((w) => `<button class="seg ${d.freq === w.id ? "sel" : ""}" data-f="${w.id}">${w.name}</button>`).join("")}</div>
+    ${!S.tut && !api.isPhone() ? `<p class="muted">網頁版今天還能回報 ${api.webReportsLeft()} 筆</p>` : ""}
     <div class="err" id="rErr"></div>
     <button class="btn wide" id="rSend" ${d.cat ? "" : "disabled"}>送出</button>`);
   const syncAddr = () => {
@@ -3293,12 +3305,18 @@ const TUT_REPORT = [
   { target: () => $("rHere")?.parentElement, text: "位置：預設是你現在的位置，也可以按「在地圖上選」。", next: "下一步" },
   { target: () => $("rAt")?.parentElement, text: "發生時間：預設是現在，可以改成你遇到的時間。", next: "下一步" },
   { target: () => $("rFreq"), text: "頻率：多久發生一次？選一個。", tap: true },
-  { target: () => $("rSend"), text: "最後按「送出」。", tap: true },
-  { target: () => practiceRect(), text: "地圖上多了一個圓點，點它看看。", done: () => S.detailId === "practice" && !$("sheet").classList.contains("hidden") },
+  { target: () => $("rSend"), text: "最後按「送出」。", done: () => S.reports.some((o) => o.practice) },
+  { id: "practiceDot", target: () => practiceRect(), text: "地圖上多了一個圓點，點它看看。", done: () => S.detailId === "practice" && !$("sheet").classList.contains("hidden"),
+    enter: () => { const r = S.reports.find((o) => o.practice); if (r) { S.follow = false; zoomTo(r.x, r.y, Math.max(S.cam.scale, CLUSTER_SCALE * 1.5)); } } },
   { target: () => $("dVotes"), text: "其他人遇到同樣的事，可以按「我也遇到」或「我已關注」。<br>打過 1999 或找過里長，按「我已通報」。<br>處理好了按「已改善」，5 個人按了就算解決。", next: "下一步" },
   { text: "練習完成！練習回報已經刪掉了。<br>真的遇到問題時，就照這樣回報。", next: "下一步", enter: () => { removeReport("practice"); closeSheet(); } },
 ];
-const tutEl = (id) => () => { const e = $(id); return e && !e.classList.contains("hidden") && e.offsetParent !== null ? e : null; };
+const tutEl = (id) => () => {
+  const e = $(id);
+  if (!e || e.classList.contains("hidden")) return null;
+  const b = e.getBoundingClientRect(), cs = getComputedStyle(e);
+  return b.width > 0 && b.height > 0 && cs.visibility !== "hidden" && cs.display !== "none" ? e : null;
+};
 function playerRect() {
   const s = S.r.toScreenV(S.r.view(S.cam), S.player.x, S.player.y), w = 26;
   return { left: s.x - w, top: s.y - w * 1.6, width: w * 2, height: w * 2.2, round: true };
@@ -3320,7 +3338,7 @@ const TUT_TOPICS = [
     { target: () => $("legend")?.querySelector(".chip"), text: "點一下種類，可以<b>隱藏或顯示</b>這一種回報。<br>後面的數字是最近的件數。", next: "下一步" },
   ] },
   { id: "top", name: "右上的好康、任務、選單", steps: [
-    { target: tutEl("btnInbox"), text: "<b>通知</b>：悄悄話的回覆、照片審核通過、關注的事件改善、想參加的活動倒數，都在這裡。<br>有紅點就是有新通知。", next: "下一步" },
+    { skip: () => !api.isPhone(), target: tutEl("btnInbox"), text: "<b>通知</b>：悄悄話的回覆、照片審核通過、關注的事件改善、想參加的活動倒數，都在這裡。<br>有紅點就是有新通知。", next: "下一步" },
     { target: tutEl("btnPerks"), text: "<b>好康</b>：各里的活動、市集、校慶、優惠消息。<br>可以按愛心、按「我想參加」，也可以自己發布活動。<br>有小紅點就是有新消息。", next: "下一步" },
     { target: tutEl("btnMissions"), text: "<b>任務</b>：每天的小任務。<br>完成會拿經驗值、升等級，也能看你的居民和背包。", next: "下一步" },
     { target: tutEl("btnMenu"), text: "<b>選單</b>：常見問題（像是該打 110 還是派出所）、<br>里長電話、邀請好友、再看一次教學，都在這裡。", next: "下一步" },
@@ -3328,7 +3346,7 @@ const TUT_TOPICS = [
   { id: "report", name: "怎麼回報（練習一次）", steps: TUT_REPORT },
   { id: "sponsor", name: "支持我們", steps: [
     { text: "這個遊戲是 <b>Leafbyte 工作室</b>獨立開發的，<br>沒有公司或政府的經費。", next: "下一步" },
-    { target: () => SPONSOR_URL ? $("btnMenu") : null,
+    { target: SPONSOR_URL ? () => $("btnMenu") : undefined,
       text: SPONSOR_URL ? "地圖、伺服器、內容審查，每個月都要花錢。<br>如果覺得好用，<b>非常需要你的贊助</b>，讓它可以一直開下去。<br>贊助在右上「選單」→「贊助」。"
         : "地圖、伺服器、內容審查，每個月都要花錢。<br>贊助管道正在準備中，開好後會放在「選單」裡，<br>到時候<b>非常需要你的支持</b>！", next: "下一步" },
   ] },
@@ -3344,7 +3362,7 @@ function startTutorial(ids) {
   const topics = TUT_TOPICS.filter((t) => !ids || ids.includes(t.id));
   const steps = [];
   if (!ids) steps.push({ text: "歡迎來巡守！<br>我們花幾分鐘，一步一步認識這個地圖。<br>隨時可以按左下的「略過教學」。", next: "開始" });
-  topics.forEach((t) => t.steps.forEach((st, k) => steps.push({ ...st, topic: k ? "" : t.name })));
+  topics.forEach((t) => t.steps.filter((st) => !st.skip?.()).forEach((st, k) => steps.push({ ...st, topic: k ? "" : t.name })));
   steps.push({ text: "教學結束！<br>想再看哪一段，到右上「選單」→「新手教學」。<br>有問題可以看「選單」→「常見問題」。", next: "完成" });
   removeReport("practice");
   S.filters.cats.add("smoke"); S.visDirty = true;
@@ -3381,6 +3399,7 @@ function tutGo(i) {
   $("tutNext").classList.toggle("hidden", !st.next);
   $("tutN").textContent = `${i + 1} / ${S.tut.steps.length}`;
   S.tut.scrolled = false;
+  S.tut.at = performance.now(); S.tut.rescue = false;
 }
 function tutLayout() {
   const st = S.tut.steps[S.tut.i], el = S.tut.el;
@@ -3389,6 +3408,11 @@ function tutLayout() {
   if (t instanceof Element) {
     if (!S.tut.scrolled) { t.scrollIntoView?.({ block: "center" }); S.tut.scrolled = true; }
     const b = t.getBoundingClientRect(); t = b.width ? { left: b.left, top: b.top, width: b.width, height: b.height } : null;
+  }
+  const waited = performance.now() - (S.tut.at || 0);
+  if (!st.next && !S.tut.rescue && ((st.target && !t && waited > 1500) || waited > 20000)) {
+    S.tut.rescue = true;
+    $("tutNext").textContent = "下一步"; $("tutNext").classList.remove("hidden");
   }
   const W = innerWidth, H = innerHeight, pad = 6;
   const hole = t ? { x: t.left - pad, y: t.top - pad, w: t.width + pad * 2, h: t.height + pad * 2 } : { x: W / 2, y: H / 2, w: 0, h: 0 };
@@ -4007,7 +4031,7 @@ async function devHooks() {
 }
 
 window.__cw = S; // 方便除錯 / 測試
-window.__cwt = { fixNpcs, nearSpan, openMenu, closeSheet, openFilter, maybeAskCheck, lampTone, LAMP_TONES, openPerks, openPerk, openPerkForm, openPerkReport, loadPerks, perkFor, openCallGuide, openPet, touchPet, spawnPet, updatePets, dropPlayer, blockedAt, freeSpot, startRoute, stopRoute, planRoute, placeNpc, spawnNpcs, myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
+window.__cwt = { applySettings, fixNpcs, nearSpan, openMenu, closeSheet, openFilter, maybeAskCheck, lampTone, LAMP_TONES, openPerks, openPerk, openPerkForm, openPerkReport, loadPerks, perkFor, openCallGuide, openPet, touchPet, spawnPet, updatePets, dropPlayer, blockedAt, freeSpot, startRoute, stopRoute, planRoute, placeNpc, spawnNpcs, myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
   visibleReports, villageAt, isOutside, openPerkBatch, perkRows, twXY, OUTSIDE_CHANNELS, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
   policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, openNews, openRoadmap, setLegendMin, setNight, setLamp, loadSafeSpots, lampPower, lampR, safeLampHint, safeFade, clusters, updateScaleBar, openInbox, perkCountdown, checkPerkRemind, checkWatched, inboxDot, addNote, nextSettle, openInfoFix, spawnGod, giveBless, updateGod, startTutorial, endTutorial, openTutMenu, openFaq, faqItems, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
 init();
