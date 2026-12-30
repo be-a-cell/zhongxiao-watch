@@ -470,3 +470,7 @@ div.tel { cursor: default; }
 .pb-row em { font-style: normal; color: #16a34a; font-size: 13px; }
 .pb-row.bad em { color: #dc2626; }
 .pb-row.done em { color: #2563eb; }
+
+/* 標題旁的小問號 */
+.qmark { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin-left: 6px; padding: 0; border-radius: 50%; border: 1.5px solid var(--muted, #8a8172); background: #fff; color: var(--muted, #8a8172); font-size: 12px; font-weight: bold; line-height: 1; vertical-align: 2px; cursor: pointer; }
+#fStaleTip { margin: 2px 0 8px; }

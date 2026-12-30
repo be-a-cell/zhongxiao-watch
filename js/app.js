@@ -1,5 +1,5 @@
 import { TICKER_TIPS, NEWS_PINNED, NEWS_PROGRESS, ROADMAP, ROAD_SETTLE, NEWS_UPDATES, CALL_GUIDE, APP_TITLE, CATEGORIES, FREQ_OPTIONS, ROLES, LOCAL_CONTACTS, NEAR_ALERT_M, ARCADE_ENTER_M, CALL_CHANNELS, RESOLVE_METHODS, RESOLVE_N, PERSON_ROLES, CANCEL_HOURS,
-  HOME_VILLAGE, GOOGLE_CLIENT_ID, TICKER_NEWS, BODY_COLORS, SPONSOR_URL, SPONSOR_LINKS, EVIDENCE_GUIDE, EVIDENCE_MB } from "./config.js";
+  HOME_VILLAGE, GOOGLE_CLIENT_ID, TICKER_NEWS, BODY_COLORS, OLD_ROLE_BODY, SPONSOR_URL, SPONSOR_LINKS, EVIDENCE_GUIDE, EVIDENCE_MB } from "./config.js";
 import { MapRenderer, POI_STYLE, poiShown, drawPoiIcon, VEC_SCALE } from "./render.js";
 import { buildGraph, findPath, trimPath, pathLength } from "./route.js";
 import { PET_KINDS, PET_LINES, PET_NEAR_M, PET_MAX, PET_LIFE_S, petAnimal, petsLeft, drawPet } from "./pets.js";
@@ -99,6 +99,10 @@ async function init() {
   snapStart();
 
   S.profile = JSON.parse(localStorage.getItem("cw_profile") || "null");
+  if (S.profile?.body && OLD_ROLE_BODY[S.profile.role] === S.profile.body.toLowerCase()) {
+    S.profile.body = (ROLES.find((r) => r.id === S.profile.role) || {}).body || S.profile.body;
+    localStorage.setItem("cw_profile", JSON.stringify(S.profile));
+  }
   S.progress = loadProgress();
   await devHooks();
   buildLegend();
@@ -1907,6 +1911,7 @@ async function refreshSocial() {
       else if (n.type === "invite") { track("invite"); toast(`🎉 ${n.text}（+${POINTS.invite}）`, "#16a34a"); addNote(`🎉 ${n.text}`); }
       else if (["perk", "perkOk", "perkReport"].includes(n.type)) { track(n.type); toast(`🎉 ${n.text}（+${POINTS[n.type]}）`, "#16a34a"); addNote(`🎉 ${n.text}`); }
       else if (n.type === "whisperOk") { track("whisperOk"); toast(`💬 ${n.text}（+${POINTS.whisperOk}）`, "#16a34a"); addNote(`💬 ${n.text}（+${POINTS.whisperOk}）`); }
+      else if (String(n.type).startsWith("perkMine:")) { api.addMyPerk(String(n.type).slice(9)); toast(`🎁 ${n.text}`, "#16a34a"); addNote(`🎁 ${n.text}`); loadPerks(); }
       else if (n.type === "reply") { toast("💬 管理者回覆了你的悄悄話，看「通知」", "#2563eb"); addNote(`💬 ${n.text}`, "reply"); }
       else if (n.type === "evidence") { toast(`✅ ${n.text}`, "#16a34a"); addNote(`✅ ${n.text}`, "evidence"); }
     }
@@ -2463,11 +2468,12 @@ function openFilter() {
     <div class="row" id="fDays">${[7, 30, 90, 365].map((d) => `<button class="seg ${S.filters.days === d ? "sel" : ""}" data-d="${d}">${d === 365 ? "一年" : d + " 天"}</button>`).join("")}</div>
     <h3>已改善的回報</h3>
     <div class="row" id="fRes"><button class="seg ${S.filters.showResolved ? "sel" : ""}" data-v="1">顯示</button><button class="seg ${!S.filters.showResolved ? "sel" : ""}" data-v="0">隱藏</button></div>
-    <h3>很久沒人回應的</h3>
+    <h3>很久沒人回應的<button class="qmark" id="fStaleQ" aria-label="說明">?</button></h3>
+    <p class="muted hidden" id="fStaleTip">太久沒有新的回報或「我也遇到」：幾乎每天發生的 ${STALE_DAYS.daily} 天、每週幾次的 ${STALE_DAYS.weekly} 天、偶爾或只有一次的 ${STALE_DAYS.sometimes} 天。</p>
     <div class="row" id="fStale"><button class="seg ${S.filters.showStale ? "sel" : ""}" data-v="1">顯示</button><button class="seg ${!S.filters.showStale ? "sel" : ""}" data-v="0">隱藏</button></div>
-    <p class="muted">依頻率：幾乎每天 ${STALE_DAYS.daily} 天、每週數次 ${STALE_DAYS.weekly} 天、偶爾或只有這次 ${STALE_DAYS.sometimes} 天沒有新的回報或「我也遇到」。</p>
     <button class="btn wide" id="fOk">完成</button>`);
   $("fDays").onclick = (e) => { const d = e.target.dataset.d; if (!d) return; S.filters.days = +d; [...$("fDays").children].forEach((b) => b.classList.toggle("sel", b === e.target)); };
+  $("fStaleQ").onclick = () => $("fStaleTip").classList.toggle("hidden");
   $("fStale").onclick = (e) => { const v = e.target.dataset.v; if (v == null) return; S.filters.showStale = v === "1"; S.visDirty = true; [...$("fStale").children].forEach((b) => b.classList.toggle("sel", b === e.target)); };
   $("fRes").onclick = (e) => { const v = e.target.dataset.v; if (v == null) return; S.filters.showResolved = v === "1"; [...$("fRes").children].forEach((b) => b.classList.toggle("sel", b === e.target)); };
   const days0 = S.filters.days;
@@ -3891,7 +3897,7 @@ async function devHooks() {
 }
 
 window.__cw = S; // 方便除錯 / 測試
-window.__cwt = { lampTone, LAMP_TONES, openPerks, openPerk, openPerkForm, openPerkReport, loadPerks, perkFor, openCallGuide, openPet, touchPet, spawnPet, updatePets, dropPlayer, blockedAt, freeSpot, startRoute, stopRoute, planRoute, placeNpc, spawnNpcs, myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
+window.__cwt = { openFilter, lampTone, LAMP_TONES, openPerks, openPerk, openPerkForm, openPerkReport, loadPerks, perkFor, openCallGuide, openPet, touchPet, spawnPet, updatePets, dropPlayer, blockedAt, freeSpot, startRoute, stopRoute, planRoute, placeNpc, spawnNpcs, myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
   visibleReports, villageAt, isOutside, openPerkBatch, perkRows, twXY, OUTSIDE_CHANNELS, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
   policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, openNews, openRoadmap, setLegendMin, setNight, setLamp, loadSafeSpots, lampPower, lampR, safeLampHint, safeFade, clusters, updateScaleBar, openInbox, perkCountdown, checkPerkRemind, checkWatched, inboxDot, addNote, nextSettle, openInfoFix, spawnGod, giveBless, updateGod, startTutorial, endTutorial, openTutMenu, openFaq, faqItems, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
 init();

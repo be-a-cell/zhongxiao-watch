@@ -372,6 +372,11 @@ const PERK_LOCAL = "cw_perks_local_v1";
 const PERK_MINE = "cw_perks_mine_v1";
 const PERK_ACTS = "cw_perks_acts_v1";   // { "id:like": 1, "id:report": 1 }
 export const myPerks = () => readJson(PERK_MINE, []);
+// 表單登記、之後匯入的好康：後台通知後記成自己的（才能編輯）
+export function addMyPerk(id) {
+  if (!/^P[A-Z0-9]{8}$/.test(String(id)) || myPerks().includes(id)) return;
+  localStorage.setItem(PERK_MINE, JSON.stringify([...myPerks(), id].slice(-100)));
+}
 export const perkActs = () => readJson(PERK_ACTS, {});
 export const PERK_REPORT_REASONS = ["不實", "重複", "廣告推銷", "不當內容", "其他"];
 // ---------- 開發投票：一人一票，可以改投 ----------

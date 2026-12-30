@@ -24,8 +24,10 @@ export const CONTACT_EMAIL = "leafbyte.studio.tw@gmail.com";
 export const GOOGLE_CLIENT_ID = "";
 
 // 衣服顏色（另外可自訂）
-export const BODY_COLORS = ["#1f2937", "#f59e0b", "#2563eb", "#16a34a", "#a16207", "#dc2626",
-  "#7c3aed", "#db2777", "#0891b2", "#65a30d", "#ea580c", "#f8fafc"];
+export const BODY_COLORS = ["#64748b", "#1e3a8a", "#8b5cf6", "#16a34a", "#d97706", "#eab308",
+  "#dc2626", "#2563eb", "#db2777", "#0891b2", "#1f2937", "#f8fafc"];
+// 角色舊的預設衣服顏色 → 新的（玩家沒自己改過才換）
+export const OLD_ROLE_BODY = { resident: "#1f2937", patrol: "#f59e0b", parent: "#2563eb", walker: "#a16207", student: "#dc2626" };
 
 // 管委會：填了才會出現在處理方式裡。
 // 里長與派出所依回報位置自動帶入（汐止區 50 里；派出所依汐止分局公告的轄區；資料在 data/villages.json）。
@@ -244,6 +246,7 @@ export const ROADMAP = [
 ];
 export const ROAD_SETTLE = ["06-30", "12-31"];
 export const NEWS_UPDATES = [
+  { id: "u20261230d", date: "2026-12-30", title: "角色新顏色", items: ["角色衣服換新顏色：居民石板灰、巡守隊深海軍藍、家長薰衣草紫、店家森林綠、遛狗人暖橘、學生黃。自己改過衣服顏色的不會變。", "篩選的「很久沒人回應的」旁邊有問號，按了看說明。", "「Excel 批次上傳」移到「好康逗相報」標題旁邊。"] },
   { id: "u20261230c", date: "2026-12-30", title: "汐止區外與批次上傳", items: ["可以走到、回報汐止區以外的地方，地圖用國土測繪中心的電子地圖。", "汐止區外的回報暫時只提供 110、119。", "好康可以用 Excel 一次上傳多則，每一則都經過審查。", "燈和平安的白光跟著地圖縮放變大變小，平安白光一個月內慢慢變暗。", "更新公告依月份收起來。"] },
   { id: "u20261230b", date: "2026-12-30", title: "燈泡三段", items: ["燈泡改成三段：白天、夜景、光線。", "夜景和光線裡，越多人關注、我也遇到、通報的事件，燈越亮。", "燈的顏色：事件綠燈、已通報橘燈、改善後又出現紅燈、已改善黃燈。", "光線模式：沒有底圖和地標，路是細細的淡黃光線，有人回報平安的地方會有淡淡的白光。"] },
   { id: "u20261230a", date: "2026-12-30", title: "悄悄話搬家", items: ["悄悄話移到右上，在通知左邊。", "悄悄話經確認內容無誤並回覆後，送你 +5 經驗。", "移動鍵：手指移到圓圈外面，小人會跑起來。", "任務的「最近」只顯示最新三筆。", "開發公告新增 FB 粉絲專頁。"] },
@@ -336,7 +339,7 @@ export const PERSON_ROLES = ["里長", "里幹事", "管委會", "警察", "店�
 // 角色（扮演居民）。每個角色有外觀、每日任務與等級稱號（8 級，經驗門檻見 missions.js）。
 export const ROLES = [
   {
-    id: "resident", name: "居民", head: "#f5d0a9", body: "#1f2937",
+    id: "resident", name: "居民", head: "#f5d0a9", body: "#64748b",
     titles: ["菜鳥市民", "見習鄰居", "熱心鄰居", "好厝邊", "社區幫手", "街坊之星", "社區守護者", "汐止傳奇"],
     missions: [
       { id: "r_report", text: "回報 1 件社區問題", type: "report", goal: 1 },
@@ -346,7 +349,7 @@ export const ROLES = [
     ],
   },
   {
-    id: "patrol", name: "巡守隊", head: "#f5d0a9", body: "#f59e0b",
+    id: "patrol", name: "巡守隊", head: "#f5d0a9", body: "#1e3a8a",
     titles: ["見習隊員", "巡守隊員", "夜巡隊員", "資深隊員", "小隊長", "分隊長", "巡守隊長", "汐止守護神"],
     missions: [
       { id: "p_walk", text: "巡守步行 800 公尺", type: "walk", goal: 800 },
@@ -356,7 +359,7 @@ export const ROLES = [
     ],
   },
   {
-    id: "parent", name: "家長", head: "#f5d0a9", body: "#2563eb",
+    id: "parent", name: "家長", head: "#f5d0a9", body: "#8b5cf6",
     titles: ["新手爸媽", "接送家長", "路隊志工", "愛心家長", "家長會委員", "通學路守護者", "校園守護者", "汐止好爸媽"],
     missions: [
       { id: "f_school", text: "走到任一所學校附近", type: "visit", target: "school", goal: 1 },
@@ -376,7 +379,7 @@ export const ROLES = [
     ],
   },
   {
-    id: "walker", name: "遛狗人", head: "#f5d0a9", body: "#a16207",
+    id: "walker", name: "遛狗人", head: "#f5d0a9", body: "#d97706",
     titles: ["新手狗主人", "散步常客", "文明狗主人", "巷弄熟面孔", "毛孩模範生", "散步達人", "街區守望者", "汐止好狗主"],
     missions: [
       { id: "w_walk", text: "散步 500 公尺", type: "walk", goal: 500 },
@@ -386,7 +389,7 @@ export const ROLES = [
     ],
   },
   {
-    id: "student", name: "學生", head: "#f5d0a9", body: "#dc2626",
+    id: "student", name: "學生", head: "#f5d0a9", body: "#eab308",
     titles: ["新生", "上學小尖兵", "路隊長", "班級幹部", "糾察隊", "模範生", "學生會長", "汐止小英雄"],
     missions: [
       { id: "t_school", text: "走到任一所學校附近", type: "visit", target: "school", goal: 1 },
