@@ -117,6 +117,8 @@ export async function addReport(r) {
       best.merged = (best.merged || 0) + 1;
       best.lastAt = now; best.resolvedN = 0;
       if (clean.plate) best.plates = [{ p: maskPlate(clean.plate), t: clean.at }, ...(best.plates || [])];
+      noteConflictLocal(best, clean);
+      if (clean.lamp && !best.lamp) best.lamp = clean.lamp;
       if (new Date(clean.at) > new Date(best.at || 0)) { best.at = clean.at; best.freq = clean.freq; }
       writeLocal(list);
       saveMine(best.id, "merge");
@@ -134,6 +136,61 @@ export async function addReport(r) {
   const data = await post({ action: "report", anon: anonId(), ...clean });
   saveMine(data.report.id, data.merged ? "merge" : "own");
   return { report: data.report, merged: data.merged };
+}
+
+// ---------- 資料確認：同一處不同手機填的地址或路燈編號不一樣 ----------
+// 線上由後台記錄與統計；單機（測試）存在本機，回答一次就採用
+const CHECK_LOCAL = "cw_checks_local_v1";
+export const addrOnly = (o) => {
+  let s = String(o.road || "");
+  if (!s) return "";
+  if (o.lane) s += o.lane + "巷";
+  if (o.alley) s += o.alley + "弄";
+  if (o.no) s += o.no + "號";
+  if (o.sub) s += "之" + o.sub;
+  return s;
+};
+function noteConflictLocal(base, mine) {
+  const a = addrOnly(base), b = addrOnly(mine), out = [];
+  if (b && a !== b) out.push(["addr", a, b]);
+  if (mine.lamp && base.lamp && mine.lamp !== base.lamp) out.push(["lamp", base.lamp, mine.lamp]);
+  if (!out.length) return;
+  const list = readJson(CHECK_LOCAL, []);
+  for (const [kind, x, y] of out) {
+    list.push({ cid: "k" + Math.random().toString(16).slice(2, 11).padEnd(9, "0"), id: base.id, kind, a: x, b: y, data: { ...mine }, result: "" });
+  }
+  localStorage.setItem(CHECK_LOCAL, JSON.stringify(list));
+}
+export async function fetchChecks() {
+  if (API_URL) return (await post({ action: "checks", anon: anonId() })).checks || [];
+  const reps = readLocal();
+  return readJson(CHECK_LOCAL, []).filter((c) => !c.result).map((c) => {
+    const r = reps.find((o) => o.id === c.id && !o.cancelled);
+    return r ? { cid: c.cid, id: c.id, kind: c.kind, a: c.a, b: c.b, cat: r.cat, lat: r.lat, lon: r.lon, village: r.village || "" } : null;
+  }).filter(Boolean);
+}
+// v：a 原本的對 | b 另一個對 | diff 不是同一件 | unsure 不清楚
+export async function answerCheck(cid, v) {
+  if (API_URL) return post({ action: "checkVote", anon: anonId(), cid, v });
+  const list = readJson(CHECK_LOCAL, []), c = list.find((x) => x.cid === cid);
+  if (!c || c.result) return { ok: true, settled: "" };
+  if (v === "unsure") return { ok: true, settled: "" };
+  const reps = readLocal(), r = reps.find((o) => o.id === c.id);
+  if (r && v === "b") {
+    if (c.kind === "lamp") r.lamp = c.b;
+    else for (const k of ["road", "lane", "alley", "no", "sub"]) r[k] = c.data[k] ?? "";
+  }
+  if (r && v === "diff") {
+    r.merged = Math.max(0, (r.merged || 0) - 1);
+    const now = new Date().toISOString();
+    reps.push({ id: "L" + Date.now().toString(36), created: now, lastAt: now, metoo: 0, called: 0, watch: 0, merged: 0,
+      channels: [], resolvedAt: "", method: "", person: "", personRole: "", hasProof: false, plates: [], ...c.data, plate: undefined });
+    for (const o of list) if (o.id === c.id && JSON.stringify(o.data) === JSON.stringify(c.data)) o.result = "已分開";
+  }
+  writeLocal(reps);
+  c.result = v;
+  localStorage.setItem(CHECK_LOCAL, JSON.stringify(list));
+  return { ok: true, settled: v };
 }
 
 // action: metoo | watch | called（called 要帶通報管道）

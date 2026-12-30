@@ -138,7 +138,7 @@ async function init() {
   loadPerks();
   newsDot();
   inboxDot();
-  setInterval(() => checkPerkRemind(), 60000);
+  setInterval(() => { checkPerkRemind(); maybeAskCheck(); }, 60000);
   const h = location.hash.slice(1).split(",");
   if (h.includes("demo") && !api.isOnline()) {
     if (h.includes("detail") && S.reports[0]) openDetail(S.reports[0]);
@@ -1637,6 +1637,50 @@ function checkPerkRemind(now = new Date()) {
   }
   if (changed) localStorage.setItem(PERK_REMIND, JSON.stringify(done));
 }
+// ---------- 資料確認 ----------
+// 同一處有不同手機回報，地址或路燈編號不一樣 → 一天問一次附近（或同一里）的玩家
+const CHECK_DAY = "cw_check_day";
+const CHECK_NEAR_M = 300;
+async function maybeAskCheck(force) {
+  if (!S.profile || !S.geo || localStorage.getItem(CHECK_DAY) === today()) return;
+  if (!$("sheet").classList.contains("hidden")) return;
+  if (force || !S.checks || Date.now() - (S.checkAt || 0) > 20 * 60000) {
+    S.checkAt = Date.now();
+    try { S.checks = await api.fetchChecks(); } catch { S.checks = []; }
+  }
+  const best = (S.checks || []).map((c) => {
+    const p = S.geo.toXY(+c.lat, +c.lon);
+    return { c, d: Math.hypot(p.x - S.player.x, p.y - S.player.y) };
+  }).filter((o) => o.d <= CHECK_NEAR_M || (o.c.village && o.c.village === S.curVil)).sort((a, b) => a.d - b.d)[0];
+  if (!best || !$("sheet").classList.contains("hidden")) return;
+  localStorage.setItem(CHECK_DAY, today());
+  openCheck(best.c, best.d);
+}
+function openCheck(c, d) {
+  const cat = CAT[c.cat]?.name || "回報", lamp = c.kind === "lamp";
+  const opt = (v, t) => `<button class="btn wide ${v === "b" || v === "a" ? "" : "alt"}" data-ck="${v}">${t}</button>`;
+  openSheet(`
+    <h2>🔎 幫忙確認</h2>
+    <p>${d < 1000 ? `離你約 ${Math.round(d / 10) * 10} 公尺` : "在你這一里"}，有兩個人回報了同一處的「${esc(cat)}」，${lamp ? "路燈編號" : "地址"}${c.a ? "不一樣" : "一個有填、一個沒填"}。</p>
+    <p><b>${lamp ? "這裡的路燈編號是？" : "這裡的地址是？"}</b></p>
+    ${c.a ? opt("a", esc(c.a)) : ""}
+    ${opt("b", esc(c.b))}
+    ${opt("diff", "這是兩件不同的事")}
+    ${opt("unsure", "不清楚")}
+    <button class="btn wide alt" id="ckSkip">略過</button>`);
+  $("ckSkip").onclick = closeSheet;
+  document.querySelectorAll("[data-ck]").forEach((b) => (b.onclick = async () => {
+    const v = b.dataset.ck;
+    document.querySelectorAll("[data-ck]").forEach((x) => (x.disabled = true));
+    try { await api.answerCheck(c.cid, v); } catch (e) { toast(e.message); closeSheet(); return; }
+    S.checks = (S.checks || []).filter((x) => x.cid !== c.cid);
+    if (v === "unsure") toast("好的，謝謝");
+    else { track("dataCheck"); toast(`🔎 謝謝！（+${POINTS.dataCheck}）`, "#16a34a"); }
+    closeSheet();
+    if (!api.isOnline()) refreshReports();
+  }));
+}
+
 // 關注的事件改善了
 function checkWatched() {
   const done = readObj(WATCH_DONE);
@@ -3918,7 +3962,7 @@ async function devHooks() {
 }
 
 window.__cw = S; // 方便除錯 / 測試
-window.__cwt = { openMenu, closeSheet, openFilter, lampTone, LAMP_TONES, openPerks, openPerk, openPerkForm, openPerkReport, loadPerks, perkFor, openCallGuide, openPet, touchPet, spawnPet, updatePets, dropPlayer, blockedAt, freeSpot, startRoute, stopRoute, planRoute, placeNpc, spawnNpcs, myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
+window.__cwt = { openMenu, closeSheet, openFilter, maybeAskCheck, lampTone, LAMP_TONES, openPerks, openPerk, openPerkForm, openPerkReport, loadPerks, perkFor, openCallGuide, openPet, touchPet, spawnPet, updatePets, dropPlayer, blockedAt, freeSpot, startRoute, stopRoute, planRoute, placeNpc, spawnNpcs, myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
   visibleReports, villageAt, isOutside, openPerkBatch, perkRows, twXY, OUTSIDE_CHANNELS, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
   policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, openNews, openRoadmap, setLegendMin, setNight, setLamp, loadSafeSpots, lampPower, lampR, safeLampHint, safeFade, clusters, updateScaleBar, openInbox, perkCountdown, checkPerkRemind, checkWatched, inboxDot, addNote, nextSettle, openInfoFix, spawnGod, giveBless, updateGod, startTutorial, endTutorial, openTutMenu, openFaq, faqItems, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
 init();
