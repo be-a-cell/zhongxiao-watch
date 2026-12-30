@@ -450,3 +450,5 @@ div.tel { cursor: default; }
 @keyframes dotHop { 0%, 60%, 100% { transform: translateY(0); } 30% { transform: translateY(-5px); } }
 /* 燈泡第三段：光線模式 */
 #btnLamp.on.lines { background: #04060d; border-color: #fff7d6; box-shadow: 0 0 10px rgba(255,214,128,0.8), 0 0 22px rgba(255,255,255,0.35); }
+#btnLamp.hint { animation: lampHint 0.8s ease-in-out 5; filter: none; }
+@keyframes lampHint { 50% { transform: scale(1.18); box-shadow: 0 0 16px rgba(253,224,71,0.95); } }

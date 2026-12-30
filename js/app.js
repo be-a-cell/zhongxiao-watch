@@ -835,6 +835,18 @@ async function loadSafeSpots() {
   safeAt = Date.now();
   try { S.safeSpots = (await api.listSafe()).map(([lat, lon, n]) => ({ ...S.geo.toXY(lat, lon), n })); } catch { safeAt = 0; }
 }
+// 平安回報後：「+2」消失時，同一個位置提示去按燈泡看白光（只出現 5 次）
+const SAFE_HINT_KEY = "cw_safe_hint";
+function safeLampHint() {
+  const n = +localStorage.getItem(SAFE_HINT_KEY) || 0;
+  if (n >= 5 || S.lamp === 2) return;
+  localStorage.setItem(SAFE_HINT_KEY, String(n + 1));
+  setTimeout(() => {
+    toast("💡 快去按燈泡，看看平安回報的亮光吧", "#facc15");
+    $("btnLamp").classList.add("hint");
+    setTimeout(() => $("btnLamp").classList.remove("hint"), 4000);
+  }, 3200);
+}
 function drawSafeGlow(ctx, V) {
   if (!S.safeSpots.length) return;
   const R = lampR() * 4.2;
@@ -2591,6 +2603,7 @@ function openReportForm(draft) {
     track("safe");
     toast(`平安回報（+${POINTS.safe}）`, "#16a34a");
     S.safeSpots.push({ x: d.x, y: d.y, n: 1 });
+    safeLampHint();
     api.reportSafe({ lat: +ll.lat.toFixed(5), lon: +ll.lon.toFixed(5), road: a.road, village: villageAt(d.x, d.y) })
       .catch((e) => toast("平安回報沒送出：" + e.message));
   };
@@ -3754,5 +3767,5 @@ async function devHooks() {
 window.__cw = S; // 方便除錯 / 測試
 window.__cwt = { openPerks, openPerk, openPerkForm, openPerkReport, loadPerks, perkFor, openCallGuide, openPet, touchPet, spawnPet, updatePets, dropPlayer, blockedAt, freeSpot, startRoute, stopRoute, planRoute, placeNpc, spawnNpcs, myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
   visibleReports, villageAt, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
-  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, openNews, openRoadmap, setLegendMin, setNight, setLamp, loadSafeSpots, lampPower, clusters, updateScaleBar, openInbox, perkCountdown, checkPerkRemind, checkWatched, inboxDot, addNote, nextSettle, openInfoFix, spawnGod, giveBless, updateGod, startTutorial, endTutorial, openTutMenu, openFaq, faqItems, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
+  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, openNews, openRoadmap, setLegendMin, setNight, setLamp, loadSafeSpots, lampPower, safeLampHint, clusters, updateScaleBar, openInbox, perkCountdown, checkPerkRemind, checkWatched, inboxDot, addNote, nextSettle, openInfoFix, spawnGod, giveBless, updateGod, startTutorial, endTutorial, openTutMenu, openFaq, faqItems, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
 init();
