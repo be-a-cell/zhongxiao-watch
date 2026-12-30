@@ -494,3 +494,7 @@ body:not(.joy-right) #scaleBar span { left: auto; right: 0; }
 
 /* 網頁版不收通知 */
 body.web #btnInbox { display: none; }
+/* 新手教學：上一步（淺灰字，不要框） */
+.tut-btns { display: flex; align-items: center; gap: 4px; }
+.tut-prev { background: none; border: 0; color: #9ca3af; font-size: calc(15px * var(--fz)); padding: 8px 10px; cursor: pointer; }
+.tut-prev.hidden { display: none; }

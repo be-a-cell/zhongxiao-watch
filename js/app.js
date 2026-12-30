@@ -3372,12 +3372,13 @@ function startTutorial(ids) {
   const el = document.createElement("div");
   el.id = "tut";
   el.innerHTML = `<div class="tut-hole"></div>${'<div class="tut-b"></div>'.repeat(4)}
-    <div class="tut-tip"><p id="tutText"></p><div class="row"><small id="tutN" class="muted"></small><button class="btn" id="tutNext"></button></div></div>
+    <div class="tut-tip"><p id="tutText"></p><div class="row"><small id="tutN" class="muted"></small><span class="tut-btns"><button class="tut-prev" id="tutPrev">上一步</button><button class="btn" id="tutNext"></button></span></div></div>
     <button class="tut-skip" id="tutSkip">略過教學</button>`;
   document.body.appendChild(el);
   S.tut = { i: -1, el, steps };
   $("tutSkip").onclick = () => endTutorial(true);
   $("tutNext").onclick = () => tutGo(S.tut.i + 1);
+  $("tutPrev").onclick = () => tutBack();
   // 點到亮起來的地方：讓原本的按鈕先動作，再往下一步
   S.tut.onTap = (e) => {
     const st = S.tut?.steps[S.tut.i]; if (!st?.tap) return;
@@ -3398,8 +3399,22 @@ function tutGo(i) {
   $("tutNext").textContent = st.next || "";
   $("tutNext").classList.toggle("hidden", !st.next);
   $("tutN").textContent = `${i + 1} / ${S.tut.steps.length}`;
+  $("tutPrev").classList.toggle("hidden", !S.tut.steps.slice(0, i).some((x) => x.next));
   S.tut.scrolled = false;
   S.tut.at = performance.now(); S.tut.rescue = false;
+}
+// 上一步：回到前一個「按下一步」的步驟（要點、要完成的步驟跳過，免得一回去又自己往下）
+function tutBack() {
+  const steps = S.tut.steps;
+  const ok = (st) => { if (!st.next) return false; if (!st.target) return true; const t = st.target(); return Boolean(t); };
+  let j = S.tut.i - 1;
+  while (j >= 0 && !ok(steps[j])) j--;   // 例如面板已經換掉、要指的東西不在了 → 再往前
+  if (j < 0) return;
+  const dot = steps.findIndex((x) => x.id === "practiceDot");
+  if (dot >= 0 && j < dot) { removeReport("practice"); S.detailId = null; }
+  const t = steps[j].target?.();
+  if (!$("sheet").classList.contains("hidden") && !(t instanceof Element && $("sheet").contains(t))) { closeSheet(); S.draft = null; }
+  tutGo(j);
 }
 function tutLayout() {
   const st = S.tut.steps[S.tut.i], el = S.tut.el;
