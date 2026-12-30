@@ -698,19 +698,46 @@ function nearRoads(x, y, R = 350) {
   return S.map.roads.filter((r) => r.n && ["residential", "tertiary", "unclassified", "living_street"].includes(r.k)
     && r.bb[2] > x - R && r.bb[0] < x + R && r.bb[3] > y - R && r.bb[1] < y + R && polyLength(r.pts) > 50);
 }
-// 每條路最多 2 個人，先放沒人的路；同一條路的兩個人分開站
-const NPC_PER_ROAD = 2, NPC_END_M = 8;
+// 每條路 0–2 個人，先放沒人的路；同一條路的兩個人分開站。
+// 只放在離你 NPC_NEAR_M 內的那一段（長的路才不會放到很遠、一放好又被搬走而閃來閃去）。
+// 附近的路都滿了 → 這個人先休息（不出現），有空位再回來。
+const NPC_PER_ROAD = 2, NPC_END_M = 8, NPC_NEAR_M = 350, NPC_FAR_M = 500;
+function nearSpan(road, L) {
+  let a = -1, b = -1, acc = 0;
+  const pts = road.pts, step = 15;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p = pts[i], q = pts[i + 1], seg = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    for (let t = 0; t <= seg; t += step) {
+      const k = seg ? t / seg : 0;
+      if (Math.hypot(p[0] + (q[0] - p[0]) * k - S.player.x, p[1] + (q[1] - p[1]) * k - S.player.y) <= NPC_NEAR_M) { if (a < 0) a = acc + t; b = acc + t; }
+    }
+    acc += seg;
+  }
+  return a < 0 ? null : [a, Math.min(b, L)];
+}
+const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 function placeNpc(n, roads) {
   const load = new Map();
   for (const m of S.npcs) if (m !== n && m.road) load.set(m.road, (load.get(m.road) || 0) + 1);
-  let pool = roads.filter((r) => !load.get(r));
-  if (!pool.length) pool = roads.filter((r) => (load.get(r) || 0) < NPC_PER_ROAD);
-  if (!pool.length) pool = roads;
-  const road = pool[Math.floor(Math.random() * pool.length)];
-  n.road = road; n.L = polyLength(road.pts);
-  const other = S.npcs.find((m) => m !== n && m.road === road);
-  const lo = Math.min(NPC_END_M, n.L / 4), span = n.L - 2 * lo;
-  n.s = other ? lo + ((other.s - lo + span / 2 + (Math.random() - 0.5) * span * 0.2) % span + span) % span : lo + Math.random() * span;
+  const cands = [...shuffle(roads.filter((r) => !load.get(r))), ...shuffle(roads.filter((r) => (load.get(r) || 0) === 1))];
+  for (const road of cands) {
+    if ((load.get(road) || 0) >= NPC_PER_ROAD) continue;
+    const L = polyLength(road.pts), sp = nearSpan(road, L);
+    if (!sp) continue;
+    const end = Math.min(NPC_END_M, L / 4);
+    let lo = Math.max(sp[0], end), hi = Math.min(sp[1], L - end);
+    if (hi < lo) { const m = Math.max(end, Math.min(L - end, (sp[0] + sp[1]) / 2)); lo = hi = m; }
+    const other = S.npcs.find((m) => m !== n && m.road === road);
+    let pos = lo + Math.random() * (hi - lo);
+    if (other) {
+      // 往離另一個人遠的那一頭放
+      pos = other.s - lo > hi - other.s ? lo + Math.random() * Math.max(0, other.s - lo) * 0.4 : hi - Math.random() * Math.max(0, hi - other.s) * 0.4;
+    }
+    n.road = road; n.L = L; n.s = Math.max(end, Math.min(L - end, pos));
+    return true;
+  }
+  n.road = null;
+  return false;
 }
 function spawnNpcs() {
   const roads = nearRoads(S.player.x, S.player.y);
@@ -728,16 +755,35 @@ function spawnNpcs() {
       line: () => NPC_LINES[Math.floor(Math.random() * NPC_LINES.length)],
       event: i % 3 === 0 ? pickEvent() : null,   // 約三分之一的路人有事情找你（頭上有「!」）
     };
-    placeNpc(n, roads);
     S.npcs.push(n);
+    if (!placeNpc(n, roads)) restNpc(n);
   }
   for (let i = 0; i < GIFT_COUNT; i++) {
     const n = { dir: 1, speed: 0.5, pause: 0, x: 0, y: 0, t: Math.random() * 3, facing: "down", moving: false, gift: true, line: () => "" };
-    newGift(n, roads);
     S.npcs.push(n);
+    newGift(n, roads);
+    if (!n.road) restNpc(n);
   }
 }
 // 送禮的居民：換一個地方、換一個樣子
+// 沒地方站的人先休息（不畫、不能點），附近有空的路再回來
+function restNpc(n) { S.npcs = S.npcs.filter((m) => m !== n); (S.npcIdle = S.npcIdle || []).push(n); }
+function fixNpcs(nowMs) {
+  S.npcIdle = S.npcIdle || [];
+  const lost = S.npcs.filter((n) => !n.god && !n.road);
+  for (const n of lost) restNpc(n);
+  if (nowMs - (S.npcFixAt || 0) < 1000) return;
+  S.npcFixAt = nowMs;
+  const far = S.npcs.filter((n) => !n.god && Math.hypot(n.x - S.player.x, n.y - S.player.y) > NPC_FAR_M);
+  if (!far.length && !S.npcIdle.length) return;
+  const roads = nearRoads(S.player.x, S.player.y);
+  for (const n of far) if (!placeNpc(n, roads)) restNpc(n);
+  for (const n of S.npcIdle.slice()) {
+    S.npcs.push(n);
+    if (placeNpc(n, roads)) S.npcIdle = S.npcIdle.filter((m) => m !== n);
+    else S.npcs.pop();
+  }
+}
 function newGift(n, roads) {
   Object.assign(n, GIFT_SKINS[Math.floor(Math.random() * GIFT_SKINS.length)], { found: false, cool: 0 });
   placeNpc(n, roads);
@@ -963,16 +1009,15 @@ function facingOf(vx, vy) {
   return Math.abs(sx) > Math.abs(sy) ? (sx > 0 ? "right" : "left") : (sy > 0 ? "down" : "up");
 }
 function updateNpcs(dt) {
-  if (!S.npcs.length) { if (S.map.roads.length) spawnNpcs(); return; }
-  const far = S.npcs.filter((n) => !n.god && Math.hypot(n.x - S.player.x, n.y - S.player.y) > 500);
-  if (far.length) { const roads = nearRoads(S.player.x, S.player.y); if (roads.length) for (const n of far) placeNpc(n, roads); }
+  if (!S.npcs.length && !(S.npcIdle || []).length) { if (S.map.roads.length) spawnNpcs(); return; }
   const nowMs = performance.now();
+  fixNpcs(nowMs);
   updateGod(nowMs);
   for (const n of S.npcs) {
     n.t += dt;
     if (n.god) continue;
     if (n.gift) {
-      if (n.found && nowMs > n.respawnAt) { const roads = nearRoads(S.player.x, S.player.y); if (roads.length) newGift(n, roads); }
+      if (n.found && nowMs > n.respawnAt) { newGift(n, nearRoads(S.player.x, S.player.y)); if (!n.road) continue; }
       if (!n.found && Math.hypot(n.x - S.player.x, n.y - S.player.y) < GIFT_NEAR_M) giveGift(n);
       if (Math.random() < dt * 0.3) n.pause = 2 + Math.random() * 4;   // 送禮的居民走走停停
     }
@@ -3962,7 +4007,7 @@ async function devHooks() {
 }
 
 window.__cw = S; // 方便除錯 / 測試
-window.__cwt = { openMenu, closeSheet, openFilter, maybeAskCheck, lampTone, LAMP_TONES, openPerks, openPerk, openPerkForm, openPerkReport, loadPerks, perkFor, openCallGuide, openPet, touchPet, spawnPet, updatePets, dropPlayer, blockedAt, freeSpot, startRoute, stopRoute, planRoute, placeNpc, spawnNpcs, myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
+window.__cwt = { fixNpcs, nearSpan, openMenu, closeSheet, openFilter, maybeAskCheck, lampTone, LAMP_TONES, openPerks, openPerk, openPerkForm, openPerkReport, loadPerks, perkFor, openCallGuide, openPet, touchPet, spawnPet, updatePets, dropPlayer, blockedAt, freeSpot, startRoute, stopRoute, planRoute, placeNpc, spawnNpcs, myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
   visibleReports, villageAt, isOutside, openPerkBatch, perkRows, twXY, OUTSIDE_CHANNELS, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
   policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, openNews, openRoadmap, setLegendMin, setNight, setLamp, loadSafeSpots, lampPower, lampR, safeLampHint, safeFade, clusters, updateScaleBar, openInbox, perkCountdown, checkPerkRemind, checkWatched, inboxDot, addNote, nextSettle, openInfoFix, spawnGod, giveBless, updateGod, startTutorial, endTutorial, openTutMenu, openFaq, faqItems, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
 init();
