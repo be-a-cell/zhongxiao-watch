@@ -34,29 +34,32 @@ export function anonId() {
 
 export const isOnline = () => Boolean(API_URL);
 
-// 手機或網頁版：網頁版每天只能回報 WEB_DAILY 筆、不收通知（網址加 ?web / ?phone 可以強制切換，測試用）
+// App 版（Google Play）或網頁版：網頁版（電腦、手機瀏覽器都算）每天只能回報 WEB_DAILY 筆、不收通知。
+// App 開啟的網址帶 ?src=twa（android/app/src/main/res/values/strings.xml 的 launch_url），或來源是 App。
+// 記在 sessionStorage：只有這個 App 視窗算，不會帶到同一支手機的瀏覽器。網址加 ?web 可強制當網頁版（測試用）。
 export const WEB_DAILY = 3;
-export function isPhone() {
-  const q = new URLSearchParams(location.search);
-  if (q.has("web")) return false;
-  if (q.has("phone")) return true;
-  if (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)) return true;
-  if (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)) return true;   // iPad 桌面模式
-  return navigator.maxTouchPoints > 0 && matchMedia("(pointer: coarse)").matches;
+const APP_PKG = "com.abclab.xizhiwatch";
+try {
+  const q0 = new URLSearchParams(location.search);
+  if (q0.get("src") === "twa" || document.referrer.startsWith(`android-app://${APP_PKG}`)) sessionStorage.setItem("cw_app", "1");
+} catch { /* 沒有 sessionStorage */ }
+export function isApp() {
+  if (new URLSearchParams(location.search).has("web")) return false;
+  try { return sessionStorage.getItem("cw_app") === "1"; } catch { return false; }
 }
 const WEB_COUNT = "cw_web_reports_v1";
 const dayKey = () => new Date().toLocaleDateString("sv");
 export function webReportsLeft() {
-  if (isPhone()) return Infinity;
+  if (isApp()) return Infinity;
   const c = readJson(WEB_COUNT, {});
   return Math.max(0, WEB_DAILY - (c.d === dayKey() ? c.n || 0 : 0));
 }
 function countWebReport() {
-  if (isPhone()) return;
+  if (isApp()) return;
   const c = readJson(WEB_COUNT, {}), d = dayKey();
   localStorage.setItem(WEB_COUNT, JSON.stringify({ d, n: (c.d === d ? c.n || 0 : 0) + 1 }));
 }
-export const WEB_LIMIT_MSG = `網頁版每天最多回報 ${WEB_DAILY} 筆，用手機可以回報更多`;
+export const WEB_LIMIT_MSG = `網頁版每天最多回報 ${WEB_DAILY} 筆，Google Play 的 App 可以回報更多`;
 
 const readJson = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || "null") ?? d; } catch { return d; } };
 const readLocal = () => readJson(LOCAL_KEY, []);
@@ -160,7 +163,7 @@ export async function addReport(r) {
     countWebReport();
     return { report: item, merged: false };
   }
-  const data = await post({ action: "report", anon: anonId(), dev: isPhone() ? "phone" : "web", ...clean });
+  const data = await post({ action: "report", anon: anonId(), dev: isApp() ? "app" : "web", ...clean });
   countWebReport();
   saveMine(data.report.id, data.merged ? "merge" : "own");
   return { report: data.report, merged: data.merged };

@@ -32,7 +32,7 @@ const loadSettings = () => { try { return { joy: "left", ...JSON.parse(localStor
 const FZ = { 1: 1, 2: 1.15, 3: 1.3 };   // 字的大小：小、中、大
 function applySettings() {
   document.body.classList.toggle("joy-right", S.settings.joy === "right");
-  document.body.classList.toggle("web", !api.isPhone());   // 網頁版：沒有通知
+  document.body.classList.toggle("web", !api.isApp());   // 網頁版（不是 Google Play 的 App）：沒有通知
   const fz = FZ[S.settings.fz] || 1;
   document.documentElement.style.setProperty("--fz", fz);
   fitTopbar();
@@ -1641,7 +1641,7 @@ function showUnlocked(list) {
 const NOTE_KEY = "cw_notes_v1";
 const myNotes = () => { try { return JSON.parse(localStorage.getItem(NOTE_KEY) || "[]"); } catch { return []; } };
 function addNote(text, type = "") {
-  if (!api.isPhone()) return;   // 網頁版不收通知
+  if (!api.isApp()) return;   // 網頁版不收通知
   localStorage.setItem(NOTE_KEY, JSON.stringify([{ at: new Date().toISOString(), text, type }, ...myNotes()].slice(0, 30)));
   inboxDot();
 }
@@ -1676,7 +1676,7 @@ function perkCountdown(p, now = new Date()) {
 const joinedPerks = () => { const acts = api.perkActs(); return (S.perks || []).filter((p) => acts[`${p.id}:join`]); };
 // 活動前一天、當天各提醒一次
 function checkPerkRemind(now = new Date()) {
-  if (!api.isPhone()) return;
+  if (!api.isApp()) return;
   const done = readObj(PERK_REMIND);
   let changed = false;
   for (const p of joinedPerks()) {
@@ -1737,7 +1737,7 @@ function openCheck(c, d) {
 
 // 關注的事件改善了
 function checkWatched() {
-  if (!api.isPhone()) return;
+  if (!api.isApp()) return;
   const done = readObj(WATCH_DONE);
   let changed = false;
   for (const r of S.reports) {
@@ -2016,7 +2016,7 @@ async function refreshSocial() {
     const tried = new Set(S.flowers.filter((f) => f.tried).map((f) => f.id));
     S.flowers = list.map((f) => ({ ...f, ...S.geo.toXY(+f.lat, +f.lon), seed: seedOf(f.id), tried: tried.has(f.id) }));
   } catch { /* 花讀不到不影響地圖 */ }
-  if (!S.profile || !api.isOnline() || !api.isPhone()) return;   // 網頁版不收通知（留在後台，之後用手機看）
+  if (!S.profile || !api.isOnline() || !api.isApp()) return;   // 網頁版不收通知（留在後台，之後用手機看）
   try {
     for (const n of await api.fetchNotes()) {
       if (n.type === "picked") { track("picked"); toast(`🌸 ${n.text}（+${POINTS.picked}）`, "#db2777"); addNote(`🌸 ${n.text}`); }
@@ -2711,7 +2711,7 @@ function openReportForm(draft) {
     <div class="row"><input type="datetime-local" id="rAt" value="${esc(d.at)}" max="${localInput(new Date())}"><button class="seg" id="rNow">現在</button></div>
     <h3>頻率</h3>
     <div class="row" id="rFreq">${FREQ_OPTIONS.map((w) => `<button class="seg ${d.freq === w.id ? "sel" : ""}" data-f="${w.id}">${w.name}</button>`).join("")}</div>
-    ${!S.tut && !api.isPhone() ? `<p class="muted">網頁版今天還能回報 ${api.webReportsLeft()} 筆</p>` : ""}
+    ${!S.tut && !api.isApp() ? `<p class="muted">網頁版今天還能回報 ${api.webReportsLeft()} 筆</p>` : ""}
     <div class="err" id="rErr"></div>
     <button class="btn wide" id="rSend" ${d.cat ? "" : "disabled"}>送出</button>`);
   const syncAddr = () => {
@@ -3338,7 +3338,7 @@ const TUT_TOPICS = [
     { target: () => $("legend")?.querySelector(".chip"), text: "點一下種類，可以<b>隱藏或顯示</b>這一種回報。<br>後面的數字是最近的件數。", next: "下一步" },
   ] },
   { id: "top", name: "右上的好康、任務、選單", steps: [
-    { skip: () => !api.isPhone(), target: tutEl("btnInbox"), text: "<b>通知</b>：悄悄話的回覆、照片審核通過、關注的事件改善、想參加的活動倒數，都在這裡。<br>有紅點就是有新通知。", next: "下一步" },
+    { skip: () => !api.isApp(), target: tutEl("btnInbox"), text: "<b>通知</b>：悄悄話的回覆、照片審核通過、關注的事件改善、想參加的活動倒數，都在這裡。<br>有紅點就是有新通知。", next: "下一步" },
     { target: tutEl("btnPerks"), text: "<b>好康</b>：各里的活動、市集、校慶、優惠消息。<br>可以按愛心、按「我想參加」，也可以自己發布活動。<br>有小紅點就是有新消息。", next: "下一步" },
     { target: tutEl("btnMissions"), text: "<b>任務</b>：每天的小任務。<br>完成會拿經驗值、升等級，也能看你的居民和背包。", next: "下一步" },
     { target: tutEl("btnMenu"), text: "<b>選單</b>：常見問題（像是該打 110 還是派出所）、<br>里長電話、邀請好友、再看一次教學，都在這裡。", next: "下一步" },
