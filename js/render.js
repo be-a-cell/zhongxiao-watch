@@ -220,6 +220,58 @@ export class MapRenderer {
   toScreen(cam, x, y) { return this.toScreenV(this.view(cam), x, y); }
   toWorld(cam, sx, sy) { return this.toWorldV(this.view(cam), sx, sy); }
 
+  // 燈泡第三段「光線模式」：沒有底圖和地標，整個汐止的路都是細細的淡黃線，交叉的地方疊加變亮
+  setRoadLines(data) {
+    const mk = (list) => list.map((f) => {
+      const p = new Path2D();
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let i = 0; i < f.length; i += 2) {
+        i ? p.lineTo(f[i], f[i + 1]) : p.moveTo(f[i], f[i + 1]);
+        x0 = Math.min(x0, f[i]); x1 = Math.max(x1, f[i]); y0 = Math.min(y0, f[i + 1]); y1 = Math.max(y1, f[i + 1]);
+      }
+      return { p, bb: [x0, y0, x1, y1] };
+    });
+    this.roadLines = { major: mk(data.major || []), minor: mk(data.minor || []) };
+    this._linesKey = "";
+  }
+  drawLines(v) {
+    const { ctx } = this;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.fillStyle = "#04060d";
+    ctx.fillRect(0, 0, this.w, this.h);
+    if (!this.roadLines) return v;
+    // 路網畫在另一張畫布；鏡頭沒動就直接貼上
+    const W = Math.round(this.w * this.dpr), H = Math.round(this.h * this.dpr);
+    const key = [v.cam.x, v.cam.y, v.s, v.cos, W, H].map((n) => n.toFixed(3)).join(",");
+    if (key !== this._linesKey) {
+      this._linesKey = key;
+      const c = this._linesCv ||= document.createElement("canvas");
+      if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+      const g = c.getContext("2d");
+      g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, H);
+      const d = this.dpr, a = v.s * v.cos, b = v.s * v.sin, o = this.toScreenV(v, 0, 0);
+      g.setTransform(d * a, d * b, -d * b, d * a, d * o.x, d * o.y);
+      g.globalCompositeOperation = "lighter"; g.lineCap = "round"; g.lineJoin = "round";
+      const px = 1 / v.s, vis = (r) => !(r.bb[2] < v.x0 || r.bb[0] > v.x1 || r.bb[3] < v.y0 || r.bb[1] > v.y1);
+      const layer = (list, alpha, width) => {
+        g.strokeStyle = `rgba(255,214,128,${alpha})`; g.lineWidth = px * width;
+        for (const r of list) if (vis(r)) g.stroke(r.p);
+      };
+      if (v.s >= 0.25) layer(this.roadLines.minor, v.s >= 1 ? 0.16 : 0.1, 0.8);
+      layer(this.roadLines.major, v.s >= 0.5 ? 0.34 : 0.26, v.s >= 1 ? 1.3 : 1);
+      if (this.town.length) {
+        g.globalCompositeOperation = "source-over";
+        g.strokeStyle = "rgba(255,214,128,0.12)"; g.lineWidth = px * 1.5; g.beginPath();
+        for (const r of this.town) { g.moveTo(r[0][0], r[0][1]); for (let i = 1; i < r.length; i++) g.lineTo(r[i][0], r[i][1]); g.closePath(); }
+        g.stroke();
+      }
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(this._linesCv, 0, 0);
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    return v;
+  }
+
   drawTiles(v, vector) {
     if (!this.tiles) return;
     const { ctx } = this;
@@ -262,6 +314,7 @@ export class MapRenderer {
     const v = this.view(cam);
     const vector = v.s >= VEC_SCALE;
     const N = this.night = Boolean(state.night);
+    if (state.lines) return this.drawLines(v);
     if (vector) {
       const keys = this.chunkKeysFor(v.x0, v.y0, v.x1, v.y1, 0);
       const now = performance.now();

@@ -232,9 +232,19 @@ export async function cancel(id) {
 }
 
 // 平安回報：這裡沒問題
+const SAFE_LOCAL = "cw_safe_local_v1";
 export async function reportSafe(p) {
   if (API_URL) await post({ action: "safe", anon: anonId(), lat: p.lat, lon: p.lon, road: p.road || "", village: p.village || "" });
+  else localStorage.setItem(SAFE_LOCAL, JSON.stringify([...readJson(SAFE_LOCAL, []), [p.lat, p.lon, 1]].slice(-200)));
   return true;
+}
+// 近 30 天平安回報的地方：[緯度, 經度, 次數]（約 100 公尺一格，沒有 ID）
+export async function listSafe() {
+  if (!API_URL) return readJson(SAFE_LOCAL, []);
+  const res = await fetch(`${API_URL}?action=safe&t=${Math.floor(Date.now() / 600000)}`);
+  const d = await res.json();
+  if (!d.ok) throw new Error(d.error || "讀取失敗");
+  return d.spots || [];
 }
 
 // ---------- Google 帳戶（可不連結）：備份玩家 ID、外觀與等級 ----------

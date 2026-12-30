@@ -532,8 +532,8 @@ function bindInput() {
   $("btnInbox").onclick = () => openInbox();
   $("btnWhisper").onclick = () => openWhisper();
   $("btnMenu").onclick = openMenu;
-  $("btnLamp").onclick = () => setNight(!S.night);
-  try { if (localStorage.getItem(NIGHT_KEY)) setNight(true); } catch { /* ignore */ }
+  $("btnLamp").onclick = () => { setLamp((S.lamp + 1) % 3); toast(LAMP_NAME[S.lamp], S.lamp ? "#1e2547" : "#64748b"); };
+  try { setLamp(+localStorage.getItem(NIGHT_KEY) || 0); } catch { /* ignore */ }
   $("btnView").onclick = () => {
     const i = VIEWS.findIndex((v) => v.id === S.view);
     const next = VIEWS[(i + 1) % VIEWS.length];
@@ -802,33 +802,71 @@ function drawClouds(ctx, t) {
   ctx.restore();
 }
 const lampPhase = (r) => { let h = 0; const s = String(r.id || r.x); for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 997; return h / 997 * 6.283; };
+// 越多人關注、我也遇到、通報（含合併的回報），燈越亮越大：0 人 = 0，約 16 人 = 1
+export const lampPower = (r) => Math.min(1, Math.sqrt((+r.metoo || 0) + (+r.watch || 0) + (+r.called || 0) + (+r.merged || 0)) / 4);
+const lampR = () => (S.cam.scale < 0.2 ? 3 : 4.5);
 function drawLamps(ctx, V, t) {
-  const R = S.cam.scale < 0.2 ? 3 : 4.5, pts = [];
+  const R = lampR(), pts = [];
   for (const r of visibleReports()) {
     const s = S.r.toScreenV(V, r.x, r.y);
-    if (s.x < -20 || s.y < -20 || s.x > S.r.w + 20 || s.y > S.r.h + 20) continue;
-    pts.push([s.x, s.y, 0.6 + 0.4 * Math.sin(t * 2.2 + (r._ph ??= lampPhase(r)))]);
+    if (s.x < -40 || s.y < -40 || s.x > S.r.w + 40 || s.y > S.r.h + 40) continue;
+    pts.push([s.x, s.y, 0.6 + 0.4 * Math.sin(t * 2.2 + (r._ph ??= lampPhase(r))), lampPower(r)]);
   }
+  pts.sort((a, b) => a[3] - b[3]);   // 亮的畫在上面
   ctx.save(); ctx.globalCompositeOperation = "lighter";
-  for (const [x, y, tw] of pts) {
-    const g = ctx.createRadialGradient(x, y, 0, x, y, R * 2.6);
-    g.addColorStop(0, `rgba(255,225,130,${0.28 * tw})`); g.addColorStop(1, "rgba(253,224,71,0)");
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, R * 2.6, 0, Math.PI * 2); ctx.fill();
+  for (const [x, y, tw, p] of pts) {
+    const gr = R * (2.6 + 2.4 * p);
+    const g = ctx.createRadialGradient(x, y, 0, x, y, gr);
+    g.addColorStop(0, `rgba(255,225,130,${(0.28 + 0.4 * p) * tw})`); g.addColorStop(1, "rgba(253,224,71,0)");
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, gr, 0, Math.PI * 2); ctx.fill();
   }
   ctx.globalCompositeOperation = "source-over";
-  for (const [x, y, tw] of pts) {
-    ctx.fillStyle = `rgba(254,240,170,${0.7 + 0.3 * tw})`;
-    ctx.beginPath(); ctx.arc(x, y, R, 0, Math.PI * 2); ctx.fill();
+  for (const [x, y, tw, p] of pts) {
+    ctx.fillStyle = p > 0.5 ? `rgba(255,252,225,${0.8 + 0.2 * tw})` : `rgba(254,240,170,${0.55 + 0.25 * p + 0.2 * tw})`;
+    ctx.beginPath(); ctx.arc(x, y, R * (1 + 0.5 * p), 0, Math.PI * 2); ctx.fill();
   }
   ctx.restore();
 }
+// 光線模式：有人回報「這裡平安」的地方，淡淡的白光（比燈大一點，跟道路差不多淡）
+S.safeSpots = [];
+let safeAt = 0;
+async function loadSafeSpots() {
+  if (Date.now() - safeAt < 10 * 60 * 1000) return;
+  safeAt = Date.now();
+  try { S.safeSpots = (await api.listSafe()).map(([lat, lon, n]) => ({ ...S.geo.toXY(lat, lon), n })); } catch { safeAt = 0; }
+}
+function drawSafeGlow(ctx, V) {
+  if (!S.safeSpots.length) return;
+  const R = lampR() * 4.2;
+  ctx.save(); ctx.globalCompositeOperation = "lighter";
+  for (const p of S.safeSpots) {
+    const s = S.r.toScreenV(V, p.x, p.y);
+    if (s.x < -R || s.y < -R || s.x > S.r.w + R || s.y > S.r.h + R) continue;
+    const r = R * (1 + Math.min(0.5, (p.n - 1) * 0.1));
+    const g = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, r);
+    g.addColorStop(0, "rgba(255,255,255,0.24)"); g.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(s.x, s.y, r, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+}
+// 燈泡三段：0 白天、1 夜景（底圖變暗，回報是小燈）、2 光線（沒有底圖，只有路的光線、回報的燈、平安的白光）
 const NIGHT_KEY = "cw_night";
-function setNight(on) {
-  S.night = Boolean(on);
+const LAMP_NAME = ["白天", "夜景", "光線"];
+S.lamp = 0;
+let roadLinesJob = null;
+function setLamp(n) {
+  S.lamp = [0, 1, 2].includes(n) ? n : 0;
+  S.night = S.lamp > 0;
   document.body.classList.toggle("night", S.night);
   $("btnLamp").classList.toggle("on", S.night);
-  try { localStorage.setItem(NIGHT_KEY, S.night ? "1" : ""); } catch { /* ignore */ }
+  $("btnLamp").classList.toggle("lines", S.lamp === 2);
+  try { localStorage.setItem(NIGHT_KEY, S.lamp ? String(S.lamp) : ""); } catch { /* ignore */ }
+  if (S.lamp === 2) {
+    loadSafeSpots();
+    roadLinesJob ||= fetch("data/roadlines.json").then((r) => r.json()).then((d) => S.r.setRoadLines(d)).catch(() => { roadLinesJob = null; });
+  }
 }
+const setNight = (on) => setLamp(on ? 1 : 0);
 // 左下角比例尺
 let scaleKey = "";
 function updateScaleBar() {
@@ -1080,7 +1118,7 @@ function render(now) {
   st.style.transformOrigin = `${ox}px ${oy}px`;
   st.style.transform = th ? `perspective(${P}px) rotateX(${(th * 180) / Math.PI}deg) scale(${k})` : "";
 
-  S.r.draw(S.cam, { tiltDeg: S.tiltDeg, arcade: S.arcade, night: S.night });
+  S.r.draw(S.cam, { tiltDeg: S.tiltDeg, arcade: S.arcade, night: S.night, lines: S.lamp === 2 });
   $("needle").style.transform = `rotate(${S.cam.rot}rad)`;   // 指北針
   const ctx = S.r.ctx;
   const V = S.r.view(S.cam);
@@ -1122,8 +1160,8 @@ function render(now) {
   }
 
   updateScaleBar();
-  // 夜景：雲慢慢飄，每件回報都是一樣大的淡黃色小燈
-  if (S.night) { drawClouds(ctx, t); drawLamps(ctx, V, t); }
+  // 夜景：雲慢慢飄，回報是淡黃色小燈，越多人關注越亮；光線模式另有平安白光
+  if (S.night) { if (S.lamp === 2) drawSafeGlow(ctx, V); else drawClouds(ctx, t); drawLamps(ctx, V, t); }
   // 縮小時：數字圈（顏色 = 最多的類別；有警報 = 紅色）
   if (S.cam.scale < CLUSTER_SCALE && !S.night) {
     for (const g of clusters(V)) {
@@ -2552,6 +2590,7 @@ function openReportForm(draft) {
     closeSheet();
     track("safe");
     toast(`平安回報（+${POINTS.safe}）`, "#16a34a");
+    S.safeSpots.push({ x: d.x, y: d.y, n: 1 });
     api.reportSafe({ lat: +ll.lat.toFixed(5), lon: +ll.lon.toFixed(5), road: a.road, village: villageAt(d.x, d.y) })
       .catch((e) => toast("平安回報沒送出：" + e.message));
   };
@@ -3715,5 +3754,5 @@ async function devHooks() {
 window.__cw = S; // 方便除錯 / 測試
 window.__cwt = { openPerks, openPerk, openPerkForm, openPerkReport, loadPerks, perkFor, openCallGuide, openPet, touchPet, spawnPet, updatePets, dropPlayer, blockedAt, freeSpot, startRoute, stopRoute, planRoute, placeNpc, spawnNpcs, myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
   visibleReports, villageAt, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
-  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, openNews, openRoadmap, setLegendMin, setNight, clusters, updateScaleBar, openInbox, perkCountdown, checkPerkRemind, checkWatched, inboxDot, addNote, nextSettle, openInfoFix, spawnGod, giveBless, updateGod, startTutorial, endTutorial, openTutMenu, openFaq, faqItems, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
+  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, openNews, openRoadmap, setLegendMin, setNight, setLamp, loadSafeSpots, lampPower, clusters, updateScaleBar, openInbox, perkCountdown, checkPerkRemind, checkWatched, inboxDot, addNote, nextSettle, openInfoFix, spawnGod, giveBless, updateGod, startTutorial, endTutorial, openTutMenu, openFaq, faqItems, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
 init();
