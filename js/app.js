@@ -821,10 +821,16 @@ function drawLamps(ctx, V, t) {
     g.addColorStop(0, `rgba(255,225,130,${(0.28 + 0.4 * p) * tw})`); g.addColorStop(1, "rgba(253,224,71,0)");
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, gr, 0, Math.PI * 2); ctx.fill();
   }
+  // 燈心：統一黃色，中間偏白（越多人越白、越大），往外漸層淡掉，沒有硬邊
   ctx.globalCompositeOperation = "source-over";
   for (const [x, y, tw, p] of pts) {
-    ctx.fillStyle = p > 0.5 ? `rgba(255,252,225,${0.8 + 0.2 * tw})` : `rgba(254,240,170,${0.55 + 0.25 * p + 0.2 * tw})`;
-    ctx.beginPath(); ctx.arc(x, y, R * (1 + 0.5 * p), 0, Math.PI * 2); ctx.fill();
+    const cr = R * (1.5 + 0.8 * p), a = 0.75 + 0.25 * tw;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, cr);
+    g.addColorStop(0, `rgba(255,${248 + 7 * p | 0},${200 + 50 * p | 0},${a})`);
+    g.addColorStop(0.25 + 0.2 * p, `rgba(253,224,96,${a * (0.85 + 0.15 * p)})`);
+    g.addColorStop(0.7, `rgba(250,204,21,${a * 0.35})`);
+    g.addColorStop(1, "rgba(250,204,21,0)");
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, cr, 0, Math.PI * 2); ctx.fill();
   }
   ctx.restore();
 }
