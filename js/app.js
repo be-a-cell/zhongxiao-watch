@@ -835,12 +835,15 @@ function drawLamps(ctx, V, t) {
   ctx.restore();
 }
 // 光線模式：有人回報「這裡平安」的地方，淡淡的白光（比燈大一點，跟道路差不多淡）
+// 最後一次平安回報後，白光在 SAFE_FADE_DAYS 天內慢慢變暗到消失
+export const SAFE_FADE_DAYS = 30;
+export const safeFade = (at, now = Date.now()) => Math.max(0, 1 - (now - (at || now)) / (SAFE_FADE_DAYS * 86400000));
 S.safeSpots = [];
 let safeAt = 0;
 async function loadSafeSpots() {
   if (Date.now() - safeAt < 10 * 60 * 1000) return;
   safeAt = Date.now();
-  try { S.safeSpots = (await api.listSafe()).map(([lat, lon, n]) => ({ ...S.geo.toXY(lat, lon), n })); } catch { safeAt = 0; }
+  try { S.safeSpots = (await api.listSafe()).map(([lat, lon, n, age]) => ({ ...S.geo.toXY(lat, lon), n, at: Date.now() - (+age || 0) * 86400000 })); } catch { safeAt = 0; }
 }
 // 平安回報後：「+2」消失時，同一個位置提示去按燈泡看白光（只出現 5 次）
 const SAFE_HINT_KEY = "cw_safe_hint";
@@ -862,8 +865,10 @@ function drawSafeGlow(ctx, V) {
     const s = S.r.toScreenV(V, p.x, p.y);
     if (s.x < -R || s.y < -R || s.x > S.r.w + R || s.y > S.r.h + R) continue;
     const r = R * (1 + Math.min(0.5, (p.n - 1) * 0.1));
+    const f = safeFade(p.at);
+    if (f <= 0) continue;
     const g = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, r);
-    g.addColorStop(0, "rgba(255,255,255,0.24)"); g.addColorStop(1, "rgba(255,255,255,0)");
+    g.addColorStop(0, `rgba(255,255,255,${(0.24 * f).toFixed(3)})`); g.addColorStop(1, "rgba(255,255,255,0)");
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(s.x, s.y, r, 0, Math.PI * 2); ctx.fill();
   }
   ctx.restore();
@@ -2609,7 +2614,7 @@ function openReportForm(draft) {
     closeSheet();
     track("safe");
     toast(`平安回報（+${POINTS.safe}）`, "#16a34a");
-    S.safeSpots.push({ x: d.x, y: d.y, n: 1 });
+    S.safeSpots.push({ x: d.x, y: d.y, n: 1, at: Date.now() });
     safeLampHint();
     api.reportSafe({ lat: +ll.lat.toFixed(5), lon: +ll.lon.toFixed(5), road: a.road, village: villageAt(d.x, d.y) })
       .catch((e) => toast("平安回報沒送出：" + e.message));
@@ -3774,5 +3779,5 @@ async function devHooks() {
 window.__cw = S; // 方便除錯 / 測試
 window.__cwt = { openPerks, openPerk, openPerkForm, openPerkReport, loadPerks, perkFor, openCallGuide, openPet, touchPet, spawnPet, updatePets, dropPlayer, blockedAt, freeSpot, startRoute, stopRoute, planRoute, placeNpc, spawnNpcs, myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
   visibleReports, villageAt, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
-  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, openNews, openRoadmap, setLegendMin, setNight, setLamp, loadSafeSpots, lampPower, lampR, safeLampHint, clusters, updateScaleBar, openInbox, perkCountdown, checkPerkRemind, checkWatched, inboxDot, addNote, nextSettle, openInfoFix, spawnGod, giveBless, updateGod, startTutorial, endTutorial, openTutMenu, openFaq, faqItems, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
+  policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, openNews, openRoadmap, setLegendMin, setNight, setLamp, loadSafeSpots, lampPower, lampR, safeLampHint, safeFade, clusters, updateScaleBar, openInbox, perkCountdown, checkPerkRemind, checkWatched, inboxDot, addNote, nextSettle, openInfoFix, spawnGod, giveBless, updateGod, startTutorial, endTutorial, openTutMenu, openFaq, faqItems, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
 init();
