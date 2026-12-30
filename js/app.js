@@ -84,7 +84,7 @@ async function init() {
   layoutStage();
   try {
     const em = await (await fetch("tiles/emap/index.json")).json();
-    S.r.setBasemap(em, (lat, lon) => S.geo.toXY(lat, lon));
+    S.r.setBasemap(em, (lat, lon) => S.geo.toXY(lat, lon), (x, y) => S.geo.toLatLon(x, y));
     S.map.attribution += "；" + em.attribution;
   } catch { /* 沒有底圖就只畫街道圖 */ }
 
@@ -196,6 +196,21 @@ function villageAt(x, y) {
   return "";
 }
 const reportVillage = (r) => r.village || villageAt(r.x, r.y);
+// 汐止區外（台灣其他地方）：可以走、可以回報，但只提供 110、119
+export const TW_BOX = { s: 21.8, n: 26.4, w: 118.1, e: 122.1 };
+const inTaiwan = (lat, lon) => lat >= TW_BOX.s && lat <= TW_BOX.n && lon >= TW_BOX.w && lon <= TW_BOX.e;
+let twBox = null;
+function twXY() {
+  if (!twBox) { const a = S.geo.toXY(TW_BOX.n, TW_BOX.w), b = S.geo.toXY(TW_BOX.s, TW_BOX.e); twBox = { x0: a.x, y0: a.y, x1: b.x, y1: b.y }; }
+  return twBox;
+}
+const isOutside = (r) => !reportVillage(r);
+const inTownBox = (x, y) => { const [w, h] = S.map.size; return x >= 0 && y >= 0 && x <= w && y <= h; };
+export const OUTSIDE_CHANNELS = ["110", "119", "其他"];
+function outsideRows() {
+  return telRow("緊急報案（警察）", "110") + telRow("火災、救護", "119") +
+    `<p class="muted">汐止區外暫時只提供 110、119。</p>`;
+}
 const chiefPoi = (v) => S.placePois.find((p) => p.k === "chief" && p.villages.includes(v));
 // 派出所：依汐止分局公告的轄區里別；查不到才用最近的
 function policeFor(v, x, y) {
@@ -368,9 +383,8 @@ function startGps() {
   let first = true;
   S.gpsWatch = navigator.geolocation.watchPosition((pos) => {
     const p = S.geo.toXY(pos.coords.latitude, pos.coords.longitude);
-    const [w, h] = S.map.size;
-    if (p.x < -200 || p.y < -200 || p.x > w + 200 || p.y > h + 200) {
-      if (first) { toast("目前不在汐止區，先用步行模式逛逛"); setMode("walk"); }
+    if (!inTaiwan(pos.coords.latitude, pos.coords.longitude)) {
+      if (first) { toast("目前不在台灣，先用步行模式逛逛"); setMode("walk"); }
       first = false;
       return;
     }
@@ -1000,8 +1014,7 @@ function update(dt, now) {
     else if (!blockedAt(nx, oy)) pl.x = nx;          // 第一人稱：碰到牆就沿著牆滑
     else if (!blockedAt(ox, ny)) pl.y = ny;
     else S.moveTarget = null;
-    const [w, h] = S.map.size;
-    pl.x = Math.max(0, Math.min(w, pl.x)); pl.y = Math.max(0, Math.min(h, pl.y));
+    { const b = twXY(); pl.x = Math.max(b.x0, Math.min(b.x1, pl.x)); pl.y = Math.max(b.y0, Math.min(b.y1, pl.y)); }
   }
   const step = Math.hypot(pl.x - ox, pl.y - oy);
   pl.moving = step > 0.02;
@@ -2273,8 +2286,8 @@ function freeSpot(x, y) {
 }
 function dropPlayer(sx, sy) {
   const w = screenToWorld(sx, sy);
-  const [W, H] = S.map.size;
-  const q = freeSpot(Math.max(0, Math.min(W, w.x)), Math.max(0, Math.min(H, w.y)));
+  const b = twXY();
+  const q = freeSpot(Math.max(b.x0, Math.min(b.x1, w.x)), Math.max(b.y0, Math.min(b.y1, w.y)));
   if (S.mode === "gps") { setMode("walk"); toast("已切換為步行模式"); }
   S.player.x = q.x; S.player.y = q.y;
   S.moveTarget = null; S.follow = true;
@@ -2495,7 +2508,7 @@ function placeText(x, y, a) {
 function nearRoad(x, y) {
   const g = guessAddress(x, y);
   const v = villageAt(x, y);
-  if (!g.road) return v || "汐止區";
+  if (!g.road) return v || (inTownBox(x, y) ? "汐止區" : "汐止區外");
   return formatAddr(g) + "附近" + (v ? `（${v}）` : "");
 }
 
@@ -2741,7 +2754,7 @@ function evidenceHtml(c, r) {
 // 陳情資料：要先讓機關知道（陳情或報案拿到案件編號），我們才主動打電話給受理機關提供資料（寫進試算表，不寄信）
 const PETITION_ROLES = ["回報的居民", "里長", "里幹事", "機關承辦人"];
 function petitionHtml(r) {
-  if (String(r.id).startsWith("tmp") || r.practice) return "";
+  if (String(r.id).startsWith("tmp") || r.practice || isOutside(r)) return "";   // 汐止區外暫不提供
   return `<details class="more"><summary>提供陳情資料給機關</summary>
     <p>完整紀錄（時間、頻率、人次、通報紀錄）與證據原檔，<b>只提供給受理這件事的機關</b>。要先讓機關知道，我們才會主動聯絡機關。</p>
     <ol class="steps">
@@ -2795,6 +2808,7 @@ const stepsHtml = (c) => (c.steps ? `<ol class="steps">${c.steps.map((t) => `<li
 
 // 處理方式：里長、派出所依回報位置帶入
 function contactRows(c, r) {
+  if (isOutside(r)) return outsideRows();
   const v = reportVillage(r);
   return c.actions.map((a) => {
     if (a.local === "chief") {
@@ -2891,8 +2905,7 @@ function openDetail(r) {
     ${+r.called > 0 ? `<div class="box" id="dCalls"><b>通報紀錄</b>・${esc(channelText(r))}</div>` : ""}
     ${resolveText(r)}
     <h3>處理方式</h3>
-    <p class="muted">${waysText(c)}</p>
-    ${stepsHtml(c)}
+    ${isOutside(r) ? "" : `<p class="muted">${waysText(c)}</p>${stepsHtml(c)}`}
     ${contactRows(c, r)}
     ${defineHtml(c)}
     ${smokerHtml(c)}
@@ -3006,12 +3019,12 @@ function openCall(r) {
     <h2><span class="dot" style="background:${c.color}"></span>我已通報</h2>
     <p class="muted">${esc(placeText(r.x, r.y, r))}</p>
     <h3>透過哪個管道？</h3>
-    <div class="row" id="cCh">${CALL_CHANNELS.map((ch) => `<button class="seg" data-ch="${esc(ch)}">${esc(label(ch))}</button>`).join("")}</div>
+    <div class="row" id="cCh">${(isOutside(r) ? OUTSIDE_CHANNELS : CALL_CHANNELS).map((ch) => `<button class="seg" data-ch="${esc(ch)}">${esc(label(ch))}</button>`).join("")}</div>
     <h3>案件編號（選填）</h3>
     <input id="cCase" maxlength="40" placeholder="1999、市長信箱的案件編號或報案證明單編號">
     <p class="muted">不會公開。之後機關來查這件事時，用來對上是哪一件。</p>
     <h3>還沒通報的話</h3>
-    ${stepsHtml(c)}
+    ${isOutside(r) ? "" : stepsHtml(c)}
     ${contactRows(c, r)}
     <div class="err" id="cErr"></div>
     <button class="btn wide" id="cOk" disabled>送出</button>
@@ -3327,7 +3340,7 @@ function openPerks(f) {
   const list = S.perks.filter((p) => perkFor(p, f.vil) && (!f.kind || p.kind === f.kind));
   const vils = S.r.villages.map((v) => v.name).sort((a, b) => a.localeCompare(b, "zh-Hant"));
   openSheet(`
-    <h2>好康</h2>
+    <h2 class="perk-head">好康<button class="linkbtn" id="pkBatch">📄 Excel 批次上傳</button></h2>
     <button class="btn wide" id="pkNew">＋ 好康逗相報</button>
     <div class="perk-filter">
       <select id="pkVil" aria-label="里">
@@ -3343,10 +3356,93 @@ function openPerks(f) {
       </button>`).join("") : `<p class="muted">目前沒有好康</p>`}
     <button class="btn wide alt" id="pkClose">關閉</button>`, true);
   $("pkNew").onclick = () => openPerkForm();
+  $("pkBatch").onclick = () => openPerkBatch();
   $("pkVil").onchange = (e) => openPerks({ ...f, vil: e.target.value });
   document.querySelectorAll("[data-pk]").forEach((b) => (b.onclick = () => openPerks({ ...f, kind: b.dataset.pk })));
   document.querySelectorAll("[data-pi]").forEach((b) => (b.onclick = () => openPerk(S.perks[+b.dataset.pi])));
   $("pkClose").onclick = closeSheet;
+}
+// ---------- 好康批次上傳：Excel 範本（欄位同表單），每一則都經 AI 審查、檢查重複 ----------
+const PERK_BATCH_MAX = 20;
+const PERK_COLS = { 標題: "title", 類型: "kind", 參與里: "who", 開始日: "date", 結束日: "end", 開始時間: "t0", 結束時間: "t1", 地點: "place", 內容: "body" };
+const PERK_EXAMPLE = "忠孝里冬至湯圓會";
+// 表格 → 好康清單；每一列附上錯誤（空白 = 可以送出）
+export function perkRows(rows, X, today = new Date()) {
+  const head = (rows[0] || []).map((h) => PERK_COLS[String(h || "").trim()] || "");
+  if (!head.includes("title")) return { error: "找不到「標題」欄，請用範本" };
+  const vils = new Set(S.r.villages.map((v) => v.name)), seen = new Set(), out = [];
+  const tday = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  const nt = (t) => String(t || "").replace(/[\s\u3000，。、！？!?,.()（）「」『』【】~～\-—_]/g, "").toLowerCase();
+  rows.slice(1).forEach((row, i) => {
+    const it = { line: i + 2 };
+    head.forEach((k, c) => { if (k) it[k] = String(row[c] ?? "").trim(); });
+    if (!Object.values(it).some((v, j) => j && v)) return;   // 空白列
+    if (it.title === PERK_EXAMPLE) return;                    // 範本的範例列
+    it.date = X.excelDate(it.date || ""); it.end = X.excelDate(it.end || "") || it.date;
+    it.t0 = X.excelTime(it.t0 || ""); it.t1 = X.excelTime(it.t1 || "");
+    const who = String(it.who || "").split(/[、,，\s]+/).filter(Boolean).map((v) => (v === "全部" || /里$/.test(v) ? v : v + "里"));
+    it.who = !who.length || who.includes("全部") ? ["全部"] : who;
+    const bad = it.who.filter((v) => v !== "全部" && !vils.has(v));
+    const d = /^\d{4}-\d{2}-\d{2}$/, t = /^(\d{2}:\d{2})?$/;
+    const key = nt(it.title) + "|" + it.date;
+    it.err = !it.title ? "沒有標題" : !PERK_KINDS.includes(it.kind) ? "類型要是活動、市集、校慶、優惠" : !d.test(it.date) ? "開始日要寫成 2027-01-10"
+      : !d.test(it.end) ? "結束日要寫成 2027-01-10" : it.end < it.date ? "結束日在開始日之前" : it.end < tday ? "活動已經結束"
+      : !t.test(it.t0) || !t.test(it.t1) ? "時間要寫成 10:00" : !it.body ? "沒有內容" : bad.length ? `找不到「${bad[0]}」` : seen.has(key) ? "跟上面重複" : "";
+    seen.add(key);
+    out.push(it);
+  });
+  return { list: out };
+}
+async function openPerkBatch() {
+  openSheet(`
+    <h2>Excel 批次上傳好康</h2>
+    <p class="muted">用範本填好再上傳，一次最多 ${PERK_BATCH_MAX} 則。每一則都會經過 AI 審查，跟已上架的活動重複不會上架。不能附照片。</p>
+    <a class="btn wide alt" href="data/perk_template.xlsx" download="好康批次上傳範本.xlsx">下載範本（Excel）</a>
+    <label class="btn wide" for="pbFile">選擇填好的檔案</label>
+    <input type="file" id="pbFile" accept=".xlsx,.csv" hidden>
+    <div id="pbList"></div>
+    <button class="btn wide hidden" id="pbSend"></button>
+    <button class="btn wide alt" id="pbBack">返回好康</button>`, true);
+  $("pbBack").onclick = () => openPerks();
+  let list = [];
+  $("pbFile").onchange = async (e) => {
+    const file = e.target.files[0]; if (!file) return;
+    try {
+      const X = await import("./xlsx.js");
+      const res = perkRows(await X.readSheetFile(file), X);
+      if (res.error) throw new Error(res.error);
+      list = res.list;
+    } catch (err) { list = []; $("pbList").innerHTML = `<p class="err">${esc(err.message || "讀不到這個檔案")}</p>`; $("pbSend").classList.add("hidden"); return; }
+    showBatch(list);
+  };
+  const showBatch = (items) => {
+    const ok = items.filter((it) => !it.err && !it.done);
+    $("pbList").innerHTML = items.length ? items.map((it) => `<div class="pb-row ${it.err ? "bad" : it.done ? "done" : ""}">
+      <small>第 ${it.line} 列</small><b>${esc(it.title || "（沒有標題）")}</b><span>${esc(it.date || "")}${it.place ? "・" + esc(it.place) : ""}</span>
+      <em>${esc(it.err || it.result || "可以送出")}</em></div>`).join("") : `<p class="muted">檔案裡沒有資料</p>`;
+    const n = Math.min(ok.length, PERK_BATCH_MAX);
+    $("pbSend").classList.toggle("hidden", !n);
+    $("pbSend").disabled = false;
+    $("pbSend").textContent = `送出 ${n} 則${ok.length > PERK_BATCH_MAX ? `（超過 ${PERK_BATCH_MAX} 則，其餘下次再傳）` : ""}`;
+  };
+  $("pbSend").onclick = async () => {
+    $("pbSend").disabled = true;
+    const todo = list.filter((it) => !it.err && !it.done).slice(0, PERK_BATCH_MAX);
+    let up = 0;
+    for (const [i, it] of todo.entries()) {
+      $("pbSend").textContent = `審查中 ${i + 1} / ${todo.length}…`;
+      try {
+        const r = await api.postPerk({ title: it.title, kind: it.kind, who: it.who, date: it.date, end: it.end, t0: it.t0, t1: it.t1, place: it.place || "", body: it.body, batch: true });
+        it.done = true;
+        it.result = r.status === "已發布" ? "✓ 已上架" : r.status === "待審" ? "已送出，確認後上架" : "沒通過：" + (r.reason || "內容不適合公開");
+        if (r.status === "已發布") up++;
+      } catch (err) { it.err = err.message; if (/每天最多|上限|Google/.test(err.message)) { showBatch(list); break; } }
+      showBatch(list);
+    }
+    toast(`批次上傳完成：${up} 則上架`, "#16a34a");
+    if (up) loadPerks();
+    $("pbSend").classList.add("hidden");
+  };
 }
 function openPerk(p) {
   const seen = perkSeen(), id = p.id || p.title;
@@ -3700,7 +3796,7 @@ function openGuide(c) {
   openSheet(`
     <h2><span class="dot" style="background:${c.color}"></span>發現${esc(c.name)}怎麼辦？</h2>
     ${defineHtml(c, true)}
-    <h3>處理步驟</h3>${stepsHtml(c)}
+    ${isOutside(here) ? "" : `<h3>處理步驟</h3>${stepsHtml(c)}`}
     <h3>聯絡方式（依你現在的位置）</h3>${contactRows(c, here)}
     ${smokerHtml(c)}
     <button class="btn wide" id="gReport">在這裡回報${esc(c.name)}</button>`);
@@ -3785,6 +3881,6 @@ async function devHooks() {
 
 window.__cw = S; // 方便除錯 / 測試
 window.__cwt = { openPerks, openPerk, openPerkForm, openPerkReport, loadPerks, perkFor, openCallGuide, openPet, touchPet, spawnPet, updatePets, dropPlayer, blockedAt, freeSpot, startRoute, stopRoute, planRoute, placeNpc, spawnNpcs, myNotes, addNote, openInvite, useCode, scatterFlower, refreshSocial, updateFlowers, openMissions, openBag, openEvent, chooseEvent, drawAvatar, unproject, screenToWorld, formatTel, openWhisper, formatAddr, guessAddress, fmtTime, openIcons, openReportForm, openDetail,
-  visibleReports, villageAt, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
+  visibleReports, villageAt, isOutside, openPerkBatch, perkRows, twXY, OUTSIDE_CHANNELS, setView, layoutStage, openCall, openResolve, openCallLog, openMissions, openPlace, isAlarm, isResolved, track, stageParams,
   policeFor, chiefPoi, updateVillage, openProfile, openContacts, openMenu, openPoi, openSponsor, setScale, contactRows, complaintText, placeText, render, buildLegend, closeSheet, onTap, tickerItems, openGuide, openPrivacy, openNews, openRoadmap, setLegendMin, setNight, setLamp, loadSafeSpots, lampPower, lampR, safeLampHint, safeFade, clusters, updateScaleBar, openInbox, perkCountdown, checkPerkRemind, checkWatched, inboxDot, addNote, nextSettle, openInfoFix, spawnGod, giveBless, updateGod, startTutorial, endTutorial, openTutMenu, openFaq, faqItems, dotWant, DOT_MIN, DOT_MAX, sizeDots, zoomTo };
 init();

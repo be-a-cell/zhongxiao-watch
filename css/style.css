@@ -460,3 +460,12 @@ div.tel { cursor: default; }
 .news-month[open] > summary::after { content: " ▴"; }
 .news-month .news-item { padding-left: 12px; }
 .news-month .news-item:last-child { border-bottom: 0; }
+/* 好康：Excel 批次上傳 */
+.perk-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.perk-head .linkbtn { font-size: 13px; font-weight: normal; }
+.pb-row { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; padding: 8px 4px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.pb-row small { color: #94a3b8; grid-row: span 3; }
+.pb-row span { color: #64748b; font-size: 13px; }
+.pb-row em { font-style: normal; color: #16a34a; font-size: 13px; }
+.pb-row.bad em { color: #dc2626; }
+.pb-row.done em { color: #2563eb; }

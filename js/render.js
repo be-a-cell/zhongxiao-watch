@@ -170,9 +170,10 @@ export class MapRenderer {
   }
 
   // 底圖：臺灣通用電子地圖圖磚（z12–z15），依縮放選層級
-  setBasemap(info, toXY) {
+  setBasemap(info, toXY, toLatLon) {
     const lon = (x, n) => (x / n) * 360 - 180;
     const lat = (y, n) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n))) * 180) / Math.PI;
+    this.toXY = toXY; this.toLatLon = toLatLon;
     this.tiles = {};
     for (const [z, r] of Object.entries(info.zooms)) {
       const n = 2 ** z, list = [];
@@ -185,6 +186,46 @@ export class MapRenderer {
       this.tiles[z] = { list, ppm: 256 / list[0].w };   // 圖磚每公尺幾像素
     }
     this.zooms = Object.keys(this.tiles).map(Number).sort((a, b) => a - b);
+    // 本機圖磚涵蓋的經緯度範圍：範圍外改用國土測繪中心的線上電子地圖
+    const zm = this.zooms[this.zooms.length - 1], r = info.zooms[zm], n = 2 ** zm;
+    this.localLL = { w: lon(r.x0, n), e: lon(r.x1 + 1, n), n: lat(r.y0, n), s: lat(r.y1 + 1, n) };
+    this.online = new Map();
+  }
+
+  // 汐止區外：國土測繪中心 WMTS 臺灣通用電子地圖（政府資料開放授權），只抓畫面上需要的圖磚
+  drawOnline(v) {
+    if (!this.toLatLon || !this.localLL) return;
+    const { ctx } = this, L = this.localLL;
+    const c = [[v.x0, v.y0], [v.x1, v.y0], [v.x0, v.y1], [v.x1, v.y1]].map(([x, y]) => this.toLatLon(x, y));
+    const w = Math.min(...c.map((p) => p.lon)), e = Math.max(...c.map((p) => p.lon));
+    const n = Math.max(...c.map((p) => p.lat)), s = Math.min(...c.map((p) => p.lat));
+    if (w >= L.w && e <= L.e && s >= L.s && n <= L.n) return;   // 畫面都在本機圖磚裡
+    const tx = (lo, z) => Math.floor(((lo + 180) / 360) * 2 ** z);
+    const ty = (la, z) => { const r = (la * Math.PI) / 180; return Math.floor(((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * 2 ** z); };
+    const lonOf = (x, z) => (x / 2 ** z) * 360 - 180;
+    const latOf = (y, z) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / 2 ** z))) * 180) / Math.PI;
+    const need = v.s * this.dpr * 0.6, mPerTile0 = 40075016.7 * Math.cos(((n + s) / 2) * Math.PI / 180);
+    let z = Math.max(7, Math.min(18, Math.round(Math.log2((need * mPerTile0) / 256))));
+    while (z > 7 && (tx(e, z) - tx(w, z) + 1) * (ty(s, z) - ty(n, z) + 1) > 60) z--;
+    for (let x = tx(w, z); x <= tx(e, z); x++) {
+      for (let y = ty(n, z); y <= ty(s, z); y++) {
+        const k = `${z}/${x}/${y}`;
+        let t = this.online.get(k);
+        if (!t) {
+          const tw = lonOf(x, z), te = lonOf(x + 1, z), tn = latOf(y, z), ts = latOf(y + 1, z);
+          const inside = tw >= L.w && te <= L.e && ts >= L.s && tn <= L.n;
+          const a = this.toXY(tn, tw), b = this.toXY(ts, te);
+          t = { inside, x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y, img: null };
+          if (!inside) {
+            t.img = new Image(); t.img.crossOrigin = "anonymous";
+            t.img.src = `https://wmts.nlsc.gov.tw/wmts/EMAP/default/GoogleMapsCompatible/${z}/${y}/${x}`;
+          }
+          this.online.set(k, t);
+          if (this.online.size > 500) this.online.delete(this.online.keys().next().value);
+        }
+        if (!t.inside && t.img.complete && t.img.naturalWidth) ctx.drawImage(t.img, t.x, t.y, t.w + 0.5, t.h + 0.5);
+      }
+    }
   }
 
   resize() {
@@ -277,6 +318,7 @@ export class MapRenderer {
     const { ctx } = this;
     const need = v.s * this.dpr * 0.6;
     let z = this.zooms.find((q) => this.tiles[q].ppm >= need) ?? this.zooms[this.zooms.length - 1];
+    this.drawOnline(v);
     const drawZ = (zz, onlyLoaded) => {
       let missing = false;
       for (const t of this.tiles[zz].list) {
@@ -303,9 +345,13 @@ export class MapRenderer {
       ctx.fillRect(v.x0, v.y0, v.x1 - v.x0, v.y1 - v.y0);
       ctx.restore();
     }
-    if (vector) {
+    if (vector) {   // 街道圖底下的圖磚淡化（只在汐止區內，區外沒有街道圖，保留原本的電子地圖）
       ctx.fillStyle = this.night ? "rgba(8,13,30,0.72)" : "rgba(239,236,227,0.72)";
-      ctx.fillRect(v.x0, v.y0, v.x1 - v.x0, v.y1 - v.y0);
+      if (this.town.length) {
+        ctx.beginPath();
+        for (const r of this.town) { ctx.moveTo(r[0][0], r[0][1]); for (let i = 1; i < r.length; i++) ctx.lineTo(r[i][0], r[i][1]); ctx.closePath(); }
+        ctx.fill();
+      } else ctx.fillRect(v.x0, v.y0, v.x1 - v.x0, v.y1 - v.y0);
     }
   }
 
@@ -384,7 +430,7 @@ export class MapRenderer {
       ctx.beginPath();
       ctx.rect(v.x0 - 50, v.y0 - 50, v.x1 - v.x0 + 100, v.y1 - v.y0 + 100);
       ringsPath(this.town);
-      ctx.fillStyle = N ? "rgba(0,0,12,0.5)" : "rgba(60,60,70,0.22)";
+      ctx.fillStyle = N ? "rgba(0,0,12,0.35)" : "rgba(60,60,70,0.1)";
       ctx.fill("evenodd");
       ctx.restore();
       ctx.strokeStyle = N ? "#8aa0e6" : "#475569"; ctx.lineWidth = px * 2.5; ctx.beginPath(); ringsPath(this.town); ctx.stroke();
