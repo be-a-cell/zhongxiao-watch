@@ -1,4 +1,4 @@
-import { TICKER_TIPS, NEWS_PINNED, NEWS_PROGRESS, ROADMAP, ROAD_SETTLE, NEWS_UPDATES, CALL_GUIDE, APP_TITLE, CATEGORIES, FREQ_OPTIONS, ROLES, LOCAL_CONTACTS, NEAR_ALERT_M, ARCADE_ENTER_M, CALL_CHANNELS, RESOLVE_METHODS, RESOLVE_N, PERSON_ROLES, CANCEL_HOURS,
+import { TICKER_TIPS, NEWS_PINNED, NEWS_PROGRESS, ROADMAP, ROAD_SETTLE, NEWS_UPDATES, CALL_GUIDE, APP_TITLE, CATEGORIES, LIGHT_CHANNELS, FREQ_OPTIONS, ROLES, LOCAL_CONTACTS, NEAR_ALERT_M, ARCADE_ENTER_M, CALL_CHANNELS, RESOLVE_METHODS, RESOLVE_N, PERSON_ROLES, CANCEL_HOURS,
   HOME_VILLAGE, GOOGLE_CLIENT_ID, TICKER_NEWS, BODY_COLORS, OLD_ROLE_BODY, SPONSOR_URL, SPONSOR_LINKS, EVIDENCE_GUIDE, EVIDENCE_MB } from "./config.js";
 import { MapRenderer, POI_STYLE, poiShown, drawPoiIcon, VEC_SCALE } from "./render.js";
 import { buildGraph, findPath, trimPath, pathLength } from "./route.js";
@@ -2582,8 +2582,8 @@ function openReportForm(draft) {
     <h3>或選擇問題類別</h3>
     <div class="grid" id="rCats">${CATEGORIES.map((c) => `<button class="opt ${d.cat === c.id ? "sel" : ""}" data-c="${c.id}"><span class="dot" style="background:${c.color}"></span>${c.name}</button>`).join("")}</div>
     <div id="rLampBox" class="${d.cat === "light" ? "" : "hidden"}">
-      <h3>路燈編號（選填）</h3>
-      <input id="rLamp" maxlength="20" autocapitalize="characters" placeholder="燈桿上的編號牌" value="${esc(d.lamp || "")}">
+      <h3>路燈編號</h3>
+      <input id="rLamp" maxlength="20" autocapitalize="characters" placeholder="燈桿上的編號牌（6 碼）" value="${esc(d.lamp || "")}">
     </div>
     <div id="rNoiseBox" class="${d.cat === "noise" ? "" : "hidden"}">${defineHtml(CATEGORIES.find((c) => c.id === "noise"), true)}</div>
     <div id="rPlateBox" class="${d.cat === "parking" ? "" : "hidden"}">
@@ -2686,6 +2686,7 @@ function openReportForm(draft) {
       toast("練習回報（不會送出）", CAT[d.cat].color);
       return;
     }
+    if (d.cat === "light" && (d.lamp || "").length < 4) { $("rErr").textContent = "請填路燈編號（燈桿上的編號牌）"; return; }
     const body = { cat: d.cat, at: at.toISOString(), freq: d.freq, lat: +ll.lat.toFixed(6), lon: +ll.lon.toFixed(6),
       road: a.road, lane: a.lane, alley: a.alley, no: a.no, sub: a.sub, floor: a.floor, village: villageAt(d.x, d.y),
       lamp: d.cat === "light" ? d.lamp || "" : "", plate: d.cat === "parking" ? d.plate || "" : "" };
@@ -3051,14 +3052,14 @@ function openDetail(r) {
 // 我已通報：選通報管道
 function openCall(r) {
   const c = CAT[r.cat], v = reportVillage(r);
-  const label = (ch) => (ch === "里長" ? `${v || ""}長` : ch);
+  const label = (ch) => (ch === "里長" ? `${v || ""}長` : { 路燈專線: "0800 路燈專線", 路燈QR碼: "掃燈桿 QR code", 路燈系統: "路燈管理系統" }[ch] || ch);
   openSheet(`
     <h2><span class="dot" style="background:${c.color}"></span>我已通報</h2>
     <p class="muted">${esc(placeText(r.x, r.y, r))}</p>
     <h3>透過哪個管道？</h3>
-    <div class="row" id="cCh">${(isOutside(r) ? OUTSIDE_CHANNELS : CALL_CHANNELS).map((ch) => `<button class="seg" data-ch="${esc(ch)}">${esc(label(ch))}</button>`).join("")}</div>
+    <div class="row" id="cCh">${(isOutside(r) ? OUTSIDE_CHANNELS : r.cat === "light" ? LIGHT_CHANNELS : CALL_CHANNELS).map((ch) => `<button class="seg" data-ch="${esc(ch)}">${esc(label(ch))}</button>`).join("")}</div>
     <h3>案件編號（選填）</h3>
-    <input id="cCase" maxlength="40" placeholder="1999、市長信箱的案件編號或報案證明單編號">
+    <input id="cCase" maxlength="40" placeholder="${r.cat === "light" ? "報修單號" : "1999、市長信箱的案件編號或報案證明單編號"}">
     <p class="muted">不會公開。之後機關來查這件事時，用來對上是哪一件。</p>
     <h3>還沒通報的話</h3>
     ${isOutside(r) ? "" : stepsHtml(c)}
