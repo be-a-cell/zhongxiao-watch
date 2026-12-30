@@ -452,3 +452,11 @@ div.tel { cursor: default; }
 #btnLamp.on.lines { background: #04060d; border-color: #fff7d6; box-shadow: 0 0 10px rgba(255,214,128,0.8), 0 0 22px rgba(255,255,255,0.35); }
 #btnLamp.hint { animation: lampHint 0.8s ease-in-out 5; filter: none; }
 @keyframes lampHint { 50% { transform: scale(1.18); box-shadow: 0 0 16px rgba(253,224,71,0.95); } }
+/* 更新公告：同一個月放在一起 */
+.news-month { border-bottom: 1px solid var(--line); padding: 6px 2px; }
+.news-month > summary { cursor: pointer; list-style: none; padding: 6px 0; font-size: 16px; }
+.news-month > summary::-webkit-details-marker { display: none; }
+.news-month > summary::after { content: " ▾"; color: #94a3b8; font-size: 12px; }
+.news-month[open] > summary::after { content: " ▴"; }
+.news-month .news-item { padding-left: 12px; }
+.news-month .news-item:last-child { border-bottom: 0; }

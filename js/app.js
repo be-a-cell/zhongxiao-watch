@@ -3484,6 +3484,12 @@ const SOCIAL_ICON = {
 const NEWS_SEEN = "cw_news_seen_v1";
 const newsNew = () => NEWS_UPDATES.length && localStorage.getItem(NEWS_SEEN) !== NEWS_UPDATES[0].id;
 function newsDot() { $("menuDot")?.classList.toggle("hidden", !newsNew()); }
+// 更新公告依月份分組（新的月份在上面）
+function newsMonths() {
+  const m = new Map();
+  for (const n of NEWS_UPDATES) { const k = n.date.slice(0, 7); if (!m.has(k)) m.set(k, []); m.get(k).push(n); }
+  return [...m.entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1));
+}
 function openNews() {
   if (NEWS_UPDATES.length) localStorage.setItem(NEWS_SEEN, NEWS_UPDATES[0].id);
   newsDot();
@@ -3496,7 +3502,8 @@ function openNews() {
       ${NEWS_PINNED.links.filter((l) => l.icon).map((l) => `<a class="social" href="${esc(l.url)}" target="_blank" rel="noopener">${SOCIAL_ICON[l.icon] || ""}<span>${esc(l.label)}</span></a>`).join("")}</div>
     <button class="btn wide road-btn" id="nwRoad">🏁 開發進度・投票決定先做什麼</button>
     <h3>更新公告</h3>
-    ${NEWS_UPDATES.map((n) => `<details class="news-item news-fold"><summary><span class="muted">${md(n.date)}</span> <b>${esc(n.title)}</b></summary><ul>${n.items.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></details>`).join("")}
+    ${newsMonths().map(([ym, list]) => `<details class="news-month"><summary><b>${+ym.slice(0, 4)} 年 ${+ym.slice(5, 7)} 月</b> <span class="muted">${list.length} 則更新</span></summary>
+      ${list.map((n) => `<details class="news-item news-fold"><summary><span class="muted">${md(n.date)}</span> <b>${esc(n.title)}</b></summary><ul>${n.items.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></details>`).join("")}</details>`).join("")}
     <button class="btn wide alt" id="nwClose">關閉</button>`, true);
   $("nwClose").onclick = closeSheet;
   if ($("nwSponsor")) $("nwSponsor").onclick = openSponsor;
