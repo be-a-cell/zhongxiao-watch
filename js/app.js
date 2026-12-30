@@ -3340,7 +3340,7 @@ function openPerks(f) {
   const list = S.perks.filter((p) => perkFor(p, f.vil) && (!f.kind || p.kind === f.kind));
   const vils = S.r.villages.map((v) => v.name).sort((a, b) => a.localeCompare(b, "zh-Hant"));
   openSheet(`
-    <h2 class="perk-head">好康<button class="linkbtn" id="pkBatch">📄 Excel 批次上傳</button></h2>
+    <h2>好康</h2>
     <button class="btn wide" id="pkNew">＋ 好康逗相報</button>
     <div class="perk-filter">
       <select id="pkVil" aria-label="里">
@@ -3356,7 +3356,6 @@ function openPerks(f) {
       </button>`).join("") : `<p class="muted">目前沒有好康</p>`}
     <button class="btn wide alt" id="pkClose">關閉</button>`, true);
   $("pkNew").onclick = () => openPerkForm();
-  $("pkBatch").onclick = () => openPerkBatch();
   $("pkVil").onchange = (e) => openPerks({ ...f, vil: e.target.value });
   document.querySelectorAll("[data-pk]").forEach((b) => (b.onclick = () => openPerks({ ...f, kind: b.dataset.pk })));
   document.querySelectorAll("[data-pi]").forEach((b) => (b.onclick = () => openPerk(S.perks[+b.dataset.pi])));
@@ -3402,8 +3401,8 @@ async function openPerkBatch() {
     <input type="file" id="pbFile" accept=".xlsx,.csv" hidden>
     <div id="pbList"></div>
     <button class="btn wide hidden" id="pbSend"></button>
-    <button class="btn wide alt" id="pbBack">返回好康</button>`, true);
-  $("pbBack").onclick = () => openPerks();
+    <button class="btn wide alt" id="pbBack">返回</button>`, true);
+  $("pbBack").onclick = () => openPerkForm();
   let list = [];
   $("pbFile").onchange = async (e) => {
     const file = e.target.files[0]; if (!file) return;
@@ -3507,7 +3506,7 @@ function openPerkForm(d) {
   d = d || { kind: "活動", who: S.curVil ? [S.curVil] : ["全部"], multi: false, date: today(), end: "", t0: "", t1: "", title: "", place: "", body: "", here: false, photo: "" };
   const vils = S.r.villages.map((v) => v.name).sort((a, b) => a.localeCompare(b, "zh-Hant"));
   openSheet(`
-    <h2>${d.id ? "編輯好康" : "好康逗相報"}</h2>
+    ${d.id ? "<h2>編輯好康</h2>" : `<h2 class="perk-head">好康逗相報<button class="linkbtn" id="pkBatch">📄 Excel 批次上傳</button></h2>`}
     <label class="fld">標題<input id="pfTitle" maxlength="40" value="${esc(d.title)}" placeholder="例：樟樹灣假日市集"></label>
     <div class="fld">類型<div class="row">${PERK_KINDS.map((k) => `<button class="seg ${k === d.kind ? "sel" : ""}" data-pfk="${k}">${k}</button>`).join("")}</div></div>
     <div class="fld">參與的里
@@ -3537,6 +3536,7 @@ function openPerkForm(d) {
   if ($("pfFile")) $("pfFile").onchange = async (e) => { const f = e.target.files[0]; if (!f) return; grab(); try { d.photo = await shrinkPhoto(f); } catch { toast("照片讀不到"); } openPerkForm(d); };
   if ($("pfNoPhoto")) $("pfNoPhoto").onclick = () => { grab(); d.photo = ""; openPerkForm(d); };
   $("pfBack").onclick = () => { const p = d.id && (S.perks || []).find((x) => x.id === d.id); p ? openPerk(p) : openPerks(); };
+  if ($("pkBatch")) $("pkBatch").onclick = () => openPerkBatch();
   $("pfOk").onclick = async () => {
     grab();
     const err = !d.title ? "請填標題" : !d.date ? "請填活動日期" : d.multi && (!d.end || d.end < d.date) ? "請填結束日（在開始日之後）" : !d.body ? "請填活動內容" : "";
