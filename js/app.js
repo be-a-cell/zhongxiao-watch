@@ -389,7 +389,7 @@ function bindLegend() {
 // ---------- 模式：GPS / 步行 ----------
 function setMode(mode) {
   S.mode = mode;
-  $("btnGps").classList.toggle("on", mode === "gps");
+  $("btnCenter").classList.toggle("on", mode === "gps");
   $("joystick").classList.toggle("hidden", mode === "gps");
   if (mode === "walk" && S.gpsWatch != null) { navigator.geolocation.clearWatch(S.gpsWatch); S.gpsWatch = null; }
 }
@@ -550,16 +550,22 @@ function bindInput() {
     S.joy = { x: dx / max, y: dy / max };
     S.moveTarget = null;
   };
-  joy.addEventListener("pointerdown", (e) => { joyId = e.pointerId; try { joy.setPointerCapture(e.pointerId); } catch { /* 沒有真的手指 */ } joyMove(e); });
+  let joyHide = setTimeout(() => joy.classList.add("idle"), 3000);
+  joy.addEventListener("pointerdown", (e) => { clearTimeout(joyHide); joy.classList.remove("idle"); joyId = e.pointerId; try { joy.setPointerCapture(e.pointerId); } catch { /* 沒有真的手指 */ } joyMove(e); });
   joy.addEventListener("pointermove", (e) => { if (e.pointerId === joyId) joyMove(e); });
-  const joyEnd = (e) => { if (e.pointerId !== joyId) return; joyId = null; S.joy = { x: 0, y: 0 }; S.joyRun = false; stick.style.transform = ""; };
+  const joyEnd = (e) => { if (e.pointerId !== joyId) return; joyId = null; S.joy = { x: 0, y: 0 }; S.joyRun = false; stick.style.transform = "";
+    clearTimeout(joyHide); joyHide = setTimeout(() => joy.classList.add("idle"), 1200); };
   joy.addEventListener("pointerup", joyEnd); joy.addEventListener("pointercancel", joyEnd);
 
   addEventListener("keydown", (e) => { if (e.target.tagName !== "TEXTAREA" && e.target.tagName !== "INPUT") S.keys.add(e.key.toLowerCase()); });
   addEventListener("keyup", (e) => S.keys.delete(e.key.toLowerCase()));
 
-  $("btnGps").onclick = () => (S.mode === "gps" ? (setMode("walk"), toast("已切換為步行模式")) : startGps());
-  $("btnCenter").onclick = () => { S.follow = true; };
+  // ◎：沒開定位 → 開定位；開著但在看別的地方 → 回到自己；已經在自己身上 → 關掉定位
+  $("btnCenter").onclick = () => {
+    if (S.mode !== "gps") { S.follow = true; return startGps(); }
+    if (!S.follow) { S.follow = true; return; }
+    setMode("walk"); toast("已關閉定位，用移動鍵走");
+  };
   $("btnReport").onclick = () => openReportForm();
   $("btnMissions").onclick = openMissions;
   $("btnPerks").onclick = () => openPerks();
@@ -2905,7 +2911,7 @@ function petitionHtml(r) {
       <li>我們打電話給受理機關確認有這件案子，確認後直接在電話裡提供給承辦人。</li>
     </ol>
     <p class="muted">沒有案件編號，或是機關以外（媒體、律師、公司、個人）的申請，一律不提供。</p>
-    <p class="beta">目前是 Beta 測試版，流程還在調整，有些資料可能無法及時提供。遇到困難或有建議，歡迎告訴我們。
+    <p class="beta">目前是 Beta 測試版，流程跟提供資料的方式還在調整中，有些資料可能無法及時提供，無法滿足陳情實際情況。遇到困難或有建議，歡迎告訴我們。
       <button class="linkbtn" id="ptFeedback">用悄悄話告訴我們</button></p>
     <div class="petition">
       <select id="ptRole">${PETITION_ROLES.map((x) => `<option>${x}</option>`).join("")}</select>
@@ -3326,10 +3332,9 @@ function playerRect() {
 const TUT_TOPICS = [
   { id: "map", name: "地圖怎麼用", steps: [
     { target: playerRect, text: "這是汐止的地圖。<br>中間這個方塊小人<b>就是你</b>。", next: "下一步" },
-    { target: tutEl("btnGps"), text: "按「GPS」打開定位，小人就會跟著你在汐止走。<br>手機問能不能用位置時，請按「允許」。", next: "下一步" },
-    { target: tutEl("joystick"), text: "沒開定位時，用這個圓形搖桿移動小人：<br>往哪邊推，小人就往哪邊走。", next: "下一步" },
+    { target: tutEl("btnCenter"), text: "按「◎」打開定位，小人就會跟著你在汐止走。<br>手機問能不能用位置時，請按「允許」。<br>看別的地方以後，再按「◎」就會回到你身邊。", next: "下一步" },
+    { id: "joy", target: tutEl("joystick"), text: "沒開定位時，用這個圓形移動鍵移動小人：<br>往哪邊推，小人就往哪邊走。<br>沒按的時候會藏起來，手指放回這裡就會出現。", next: "下一步" },
     { text: "<b>放大、縮小地圖</b><br>・兩根手指放在地圖上，<b>張開</b>是放大，<b>捏起來</b>是縮小。<br>・用電腦的話，轉滑鼠滾輪。<br>・一根手指按住地圖拖曳，可以看別的地方。", next: "下一步" },
-    { target: tutEl("btnCenter"), text: "看到別的地方以後，按「◎」就會回到你身邊。", next: "下一步" },
     { target: tutEl("btnView"), text: "這個按鈕換看地圖的方式：<br>從上面看、跟著手機方向轉、立體街景。", next: "下一步" },
     { target: tutEl("btnDrop"), text: "按住這個小人，拖到地圖上任何地方放開，<br>就能直接跳過去看看。", next: "下一步" },
   ] },
@@ -3395,6 +3400,7 @@ function tutGo(i) {
   if (i >= S.tut.steps.length) return endTutorial(true);
   S.tut.i = i;
   const st = S.tut.steps[i];
+  $("joystick").classList.toggle("tutshow", st.id === "joy");
   st.enter?.();
   $("tutText").innerHTML = (st.topic ? `<b class="tut-topic">${esc(st.topic)}</b>` : "") + st.text;
   $("tutNext").textContent = st.next || "";
@@ -3460,6 +3466,7 @@ function openTutMenu() {
 function endTutorial(finished) {
   if (!S.tut) return;
   document.removeEventListener("click", S.tut.onTap, true);
+  $("joystick").classList.remove("tutshow");
   S.tut.el.remove();
   S.tut = null;
   removeReport("practice");
@@ -3825,7 +3832,7 @@ function faqItems() {
     ...CATEGORIES.map((c) => ({ q: `遇到${c.name}怎麼辦？`, go: () => openGuide(c), k: c.tips || "" })),
     { q: "怎麼放大、縮小地圖？", a: "兩根手指放在地圖上，張開是放大，捏起來是縮小。電腦轉滑鼠滾輪。一根手指拖曳可以看別的地方，按「◎」回到自己身邊。" },
     { q: "地圖上的圓點是什麼？", a: `彩色圓點是大家的回報，顏色對照左上的種類。圓點越大代表越多人遇到；${RESOLVE_N} 個人按「已改善」就算解決，會變成灰色。` },
-    { q: "怎麼移動小人？", a: "按「GPS」打開定位，小人會跟著你走。沒開定位就用搖桿，或把右下的小人拖到地圖上。" },
+    { q: "怎麼移動小人？", a: "按「◎」打開定位，小人會跟著你走。沒開定位就用移動鍵（沒按時會藏起來，手指放回原處就出現），或把右下的小人拖到地圖上。" },
     { q: "回報了可以取消嗎？", a: `可以。自己的回報 ${CANCEL_HOURS} 小時內，點那個圓點按「取消我的回報」。` },
     { q: "別人看得到我是誰嗎？", a: "看不到。地圖上只有種類、地點和時間，不會顯示你的名字或電話。", go: openPrivacy, btn: "看隱私說明" },
     { q: "好康是什麼？", a: "各里的活動、市集、校慶、優惠消息。右上「好康」可以依里和類型篩選。" },
