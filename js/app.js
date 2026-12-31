@@ -2900,6 +2900,21 @@ function evidenceHtml(c, r) {
 
 // 陳情資料：要先讓機關知道（陳情或報案拿到案件編號），我們才主動打電話給受理機關提供資料（寫進試算表，不寄信）
 const PETITION_ROLES = ["回報的居民", "里長", "里幹事", "機關承辦人"];
+// 具名陳情（選填）：放在處理方式上面，收起來
+function cosignHtml(r, c) {
+  if (String(r.id).startsWith("tmp") || r.practice) return "";
+  const info = api.cosignInfo(), me = info.me || {}, done = Boolean(info.ids[r.id]);
+  return `<details class="more cosign" id="dCosign"><summary>願意一起具名陳情嗎？（選填）${done ? "　✓ 已具名" : ""}</summary>
+    <p class="cs-note">本資料僅供本次「${esc(c.name)}」事件向相關單位陳情統計使用，絕不作其他用途或公開個資。</p>
+    <p class="muted">具名的人越多，越能讓機關知道這是真實、影響很多人的問題。</p>
+    <label>姓名<input id="csName" maxlength="20" autocomplete="name" placeholder="真實姓名（不公開）" value="${esc(me.name || "")}"></label>
+    <label>居住路段或範圍<input id="csArea" maxlength="40" placeholder="例：樟樹一路119巷、○○社區（不用完整門牌）" value="${esc(me.area || "")}"></label>
+    <label>電話或 Email<input id="csContact" maxlength="60" placeholder="只用來確認身分" value="${esc(me.contact || "")}"></label>
+    <p class="err" id="csErr"></p>
+    <button class="btn wide" id="csOk">${done ? "更新我的資料" : "我願意具名"}</button>
+    <p class="muted">想刪除自己的資料，用「悄悄話」告訴我們。</p>
+  </details>`;
+}
 function petitionHtml(r) {
   if (String(r.id).startsWith("tmp") || r.practice || isOutside(r)) return "";   // 汐止區外暫不提供
   return `<details class="more"><summary>提供陳情資料給機關</summary>
@@ -3050,6 +3065,7 @@ function openDetail(r) {
     ${platesHtml(r)}
     ${+r.called > 0 ? `<div class="box" id="dCalls"><b>通報紀錄</b>・${esc(channelText(r))}</div>` : ""}
     ${resolveText(r)}
+    ${cosignHtml(r, c)}
     <h3>處理方式</h3>
     ${isOutside(r) ? "" : `<p class="muted">${waysText(c)}</p>${stepsHtml(c)}`}
     ${contactRows(c, r)}
@@ -3098,6 +3114,15 @@ function openDetail(r) {
     catch { prompt("複製以下內容", text); }
   };
   $("dWhisper").onclick = () => openWhisper(r);
+  if ($("csOk")) $("csOk").onclick = async () => {
+    $("csOk").disabled = true; $("csErr").textContent = "";
+    try {
+      const n = await api.cosign(r.id, { name: $("csName").value, area: $("csArea").value, contact: $("csContact").value });
+      if (n) r.cosignN = n;
+      toast("已具名，謝謝你", "#16a34a");
+      openDetail(r);
+    } catch (e) { $("csErr").textContent = e.message; $("csOk").disabled = false; }
+  };
   if ($("pAdd")) {
     $("pPlate").oninput = () => { const v = cleanPlateInput($("pPlate").value); if ($("pPlate").value !== v) $("pPlate").value = v; };
     $("pAdd").onclick = async () => {

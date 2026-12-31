@@ -507,3 +507,8 @@ body.web #btnInbox { display: none; }
 /* 移動鍵沒按的時候藏起來，手指碰到那一塊又出現 */
 #joystick.idle { opacity: 0; }
 #joystick.tutshow { opacity: 1 !important; }
+
+/* 具名陳情 */
+details.cosign label { display: block; margin: 6px 0; }
+details.cosign input { display: block; width: 100%; box-sizing: border-box; margin-top: 2px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; font-size: calc(15px * var(--fz)); }
+details.cosign .cs-note { background: #fef3c7; border-left: 3px solid #f59e0b; padding: 6px 8px; margin: 6px 0; font-weight: 600; color: #78350f; }

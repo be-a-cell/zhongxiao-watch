@@ -292,6 +292,24 @@ export async function uploadEvidence(id, data, face = false) {
   return post({ action: "evidence", id, data, face: Boolean(face), anon: anonId() });
 }
 
+// 具名陳情（選填）：只存在後台「陳情連署」，畫面只看得到人數
+const COSIGN_KEY = "cw_cosign_v1";
+export const cosignInfo = () => readJson(COSIGN_KEY, { me: null, ids: {} });
+export async function cosign(id, info) {
+  const name = String(info.name || "").trim(), area = String(info.area || "").trim(), contact = String(info.contact || "").trim();
+  if (name.length < 2) throw new Error("請填真實姓名");
+  if (area.length < 2) throw new Error("請填居住路段或範圍");
+  if (!/^[0-9()#+\- ]{6,20}$/.test(contact) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact)) throw new Error("請填電話或 Email");
+  let n;
+  if (API_URL) n = (await post({ action: "cosign", id, name, area, contact, anon: anonId() })).n;
+  const c = cosignInfo();
+  if (!API_URL) n = 1;
+  c.me = { name, area, contact };                      // 下次自動帶入（只存在這台手機）
+  c.ids[id] = true;
+  localStorage.setItem(COSIGN_KEY, JSON.stringify(c));
+  return n;
+}
+
 // 里長或查核單位申請陳情資料（寫進試算表「陳情資料申請」）
 export async function requestPetition(id, info) {
   if (!API_URL) throw new Error("單機模式不能送出");
