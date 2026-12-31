@@ -3308,7 +3308,7 @@ function openResolve(r) {
       track("resolve");
       closeSheet();
       celebrate(isResolved(r), +r.resolvedN || 0);
-      setTimeout(() => { if ($("sheet").classList.contains("hidden")) openDetail(r); }, 1600);
+      reopenTimer = setTimeout(() => { if ($("sheet").classList.contains("hidden") && !S.tut) openDetail(r); }, 1600);
     } catch (err) { $("vErr").textContent = err.message; $("vOk").disabled = false; $("vOk").textContent = "送出"; }
   };
 }
@@ -3388,7 +3388,9 @@ function practiceRect() {
   const s = S.r.toScreenV(S.r.view(S.cam), r.x, r.y), rad = 22;
   return { left: s.x - rad, top: s.y - rad, width: rad * 2, height: rad * 2, round: true };
 }
+let reopenTimer = 0;
 function startTutorial(ids) {
+  clearTimeout(reopenTimer);
   endTutorial(false);
   const topics = TUT_TOPICS.filter((t) => !ids || ids.includes(t.id));
   const steps = [];
