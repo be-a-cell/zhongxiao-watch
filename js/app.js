@@ -532,6 +532,8 @@ function bindInput() {
     if (p && !moved && ptrs.size === 0) onTap(e.clientX, e.clientY);
   };
   cv.addEventListener("pointerup", up);
+  // 手機點地圖後瀏覽器會再補一個 click，會落在剛打開的卡片遮罩上把卡片關掉
+  cv.addEventListener("touchend", (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
   cv.addEventListener("pointercancel", (e) => { ptrs.delete(e.pointerId); pinch0 = null; });
   cv.addEventListener("wheel", (e) => { e.preventDefault(); S.camAnim = null; setScale(S.cam.scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15)); }, { passive: false });
 
@@ -3032,8 +3034,7 @@ function openDetail(r) {
   const mine = api.myEntry(r.id);
   const voted = (k) => api.hasVoted(r.id, k) || pendingVotes.has(r.id + k);
   const vbtn = (k, label, n) => `<button data-v="${k}" class="${voted(k) ? "done" : ""}"><span>${n}</span>${label}</button>`;
-  const resolveBtn = isResolved(r) ? `<button data-v="resolved" class="done"><span>✓</span>已改善</button>`
-    : `<button data-v="resolved"><span>${r.resolvedAt ? "!" : "✓"}</span>已改善${+r.resolvedN ? ` ${+r.resolvedN}/${RESOLVE_N}` : ""}</button>`;
+  const resolveBtn = `<button data-v="resolved" class="res${isResolved(r) || voted("resolved") ? " done" : ""}"><span>${+r.resolvedN || 0}</span>已改善</button>`;
   openSheet(`
     <h2><span class="dot" style="background:${isResolved(r) ? RES_COLOR : c.color}"></span>${c.name}${statusTag(r)}</h2>
     <p>${esc(placeText(r.x, r.y, r))}</p>
@@ -3755,7 +3756,6 @@ function newsMonths() {
 function openNews() {
   if (NEWS_UPDATES.length) localStorage.setItem(NEWS_SEEN, NEWS_UPDATES[0].id);
   newsDot();
-  const md = (d) => `${+d.slice(5, 7)}/${+d.slice(8, 10)}`;
   openSheet(`
     <h2>開發公告</h2>
     <div class="news-pin"><b>📌 ${esc(NEWS_PINNED.title)}</b><p>${esc(NEWS_PINNED.text)}</p>
@@ -3764,8 +3764,12 @@ function openNews() {
       ${NEWS_PINNED.links.filter((l) => l.icon).map((l) => `<a class="social" href="${esc(l.url)}" target="_blank" rel="noopener">${SOCIAL_ICON[l.icon] || ""}<span>${esc(l.label)}</span></a>`).join("")}</div>
     <button class="btn wide road-btn" id="nwRoad">🏁 開發進度・投票決定先做什麼</button>
     <h3>更新公告</h3>
-    ${newsMonths().map(([ym, list]) => `<details class="news-month"><summary><b>${+ym.slice(0, 4)} 年 ${+ym.slice(5, 7)} 月</b> <span class="muted">${list.length} 則更新</span></summary>
-      ${list.map((n) => `<details class="news-item news-fold"><summary><span class="muted">${md(n.date)}</span> <b>${esc(n.title)}</b></summary><ul>${n.items.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></details>`).join("")}</details>`).join("")}
+    ${newsMonths().map(([ym, list]) => {
+      const g = new Map();   // 同一個月同標題的合在一起
+      for (const n of list) { if (!g.has(n.title)) g.set(n.title, []); for (const t of n.items) if (!g.get(n.title).includes(t)) g.get(n.title).push(t); }
+      return `<details class="news-month"><summary><b>${+ym.slice(0, 4)} 年 ${+ym.slice(5, 7)} 月</b></summary>
+      ${[...g].map(([title, items]) => `<div class="news-item"><b>${esc(title)}</b><ul>${items.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>`).join("")}</details>`;
+    }).join("")}
     <button class="btn wide alt" id="nwClose">關閉</button>`, true);
   $("nwClose").onclick = closeSheet;
   if ($("nwSponsor")) $("nwSponsor").onclick = openSponsor;

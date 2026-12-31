@@ -498,3 +498,8 @@ body.web #btnInbox { display: none; }
 .tut-btns { display: flex; align-items: center; gap: 4px; }
 .tut-prev { background: none; border: 0; color: #9ca3af; font-size: calc(15px * var(--fz)); padding: 8px 10px; cursor: pointer; }
 .tut-prev.hidden { display: none; }
+
+/* 已改善：跟其他按鈕一樣顯示人數，顏色邊框明顯一點 */
+.stats button.res { border: 2px solid #d97706; background: #fffbeb; color: #92400e; font-weight: 600; }
+.stats button.res span { color: #b45309; }
+.stats button.res.done { background: #fef3c7; color: #92400e; border-color: #f59e0b; }
